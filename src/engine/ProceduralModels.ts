@@ -43,9 +43,11 @@ export function createAuraMaterial(hexColor: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color: hexColor,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.54,
     depthTest: false,
     depthWrite: false,
+    fog: false,
+    toneMapped: false,
   });
 }
 
@@ -1437,17 +1439,19 @@ export function createKillerRedStain(): { group: THREE.Group; light: THREE.SpotL
   const tex = TextureFactory.get();
   const group = new THREE.Group();
 
-  const planeGeo = new THREE.PlaneGeometry(3.6, 4.8);
+  const planeGeo = new THREE.PlaneGeometry(3.75, 5.0);
   const planeMat = new THREE.MeshBasicMaterial({
     map: tex.redStain,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.84,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    fog: false,
+    toneMapped: false,
   });
   const decal = new THREE.Mesh(planeGeo, planeMat);
   decal.rotation.x = -Math.PI / 2;
-  decal.position.set(0, 0.04, -2.25);
+  decal.position.set(0, 0.092, -2.3); // Above all indoor concrete/tile/wood floor meshes!
   group.add(decal);
 
   const light = new THREE.SpotLight(0xff1414, 11.5, 6.8, Math.PI * 0.34, 0.7, 1.35);
@@ -1743,8 +1747,10 @@ export function createPalletModel(): {
     map: tex.woodSet.map,
     normalMap: tex.woodSet.normalMap,
     roughnessMap: tex.woodSet.roughnessMap,
-    color: 0xc2925e,
-    roughness: 0.88,
+    color: 0xd4a66e,
+    emissive: 0x302112,
+    emissiveIntensity: 0.32,
+    roughness: 0.84,
   });
 
   const plankGroup = new THREE.Group();

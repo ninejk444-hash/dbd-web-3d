@@ -18,10 +18,10 @@ function makeCanvasTexture(
   return tex;
 }
 
-const cachedDecalTextures: Partial<Record<'blood' | 'stained' | 'rune' | 'moss_vine' | 'swamp_pool' | 'light_spill', THREE.CanvasTexture>> = {};
+const cachedDecalTextures: Partial<Record<'blood' | 'stained' | 'rune' | 'moss_vine' | 'swamp_pool' | 'light_spill' | 'moon_shaft', THREE.CanvasTexture>> = {};
 
 function getCachedDecalTexture(
-  key: 'blood' | 'stained' | 'rune' | 'moss_vine' | 'swamp_pool' | 'light_spill',
+  key: 'blood' | 'stained' | 'rune' | 'moss_vine' | 'swamp_pool' | 'light_spill' | 'moon_shaft',
   size: number,
   draw: (ctx: CanvasRenderingContext2D, size: number) => void,
 ): THREE.CanvasTexture {
@@ -86,6 +86,75 @@ function addGuidingDoorwayBeacon(
   floorSpill.rotation.x = -Math.PI * 0.5;
   floorSpill.position.set(spillX, 0.085, spillZ);
   root.add(floorSpill);
+}
+
+/**
+ * Projects a subtle angled Volumetric Moonlight God-Ray shaft + soft moonlit ground pool
+ * onto main navigation walkways and key loop areas so players read directions & juke spots
+ * effortlessly in the night mist without washing out the horror darkness.
+ */
+function addMoonlitWalkwayShaft(
+  root: THREE.Group,
+  x: number,
+  z: number,
+  moonColorHex: number,
+  tiltX = 0.24,
+  tiltZ = -0.18,
+  poolRadius = 6.2,
+  beamOpacity = 0.075,
+): void {
+  const spillTex = getCachedDecalTexture('light_spill', 128, (ctx, s) => {
+    const c = s * 0.5;
+    const g = ctx.createRadialGradient(c, c, 2, c, c, c);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.65)');
+    g.addColorStop(0.45, 'rgba(255, 255, 255, 0.24)');
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+  });
+
+  // Soft moonlit patch illuminating the walkway/loop floor
+  const pool = new THREE.Mesh(
+    new THREE.PlaneGeometry(poolRadius * 2, poolRadius * 2),
+    new THREE.MeshBasicMaterial({
+      map: spillTex,
+      color: moonColorHex,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  pool.rotation.x = -Math.PI * 0.5;
+  pool.position.set(x, 0.078, z);
+  root.add(pool);
+
+  const shaftTex = getCachedDecalTexture('moon_shaft', 128, (ctx, s) => {
+    const g = ctx.createLinearGradient(0, 0, 0, s);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    g.addColorStop(0.22, 'rgba(255, 255, 255, 0.45)');
+    g.addColorStop(0.7, 'rgba(255, 255, 255, 0.25)');
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+  });
+
+  // Subtle translucent volumetric shaft angled down from the night sky (seamless 360° vertical gradient)
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.1, poolRadius * 0.52, 16, 16, 1, true),
+    new THREE.MeshBasicMaterial({
+      map: shaftTex,
+      color: moonColorHex,
+      transparent: true,
+      opacity: beamOpacity,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  shaft.position.set(x + tiltZ * -6.5, 7.6, z + tiltX * 6.5);
+  shaft.rotation.set(tiltX, 0, tiltZ);
+  root.add(shaft);
 }
 
 // =========================================================================
@@ -791,6 +860,13 @@ function buildBlackforgeLandmarks(root: THREE.Group): void {
   foundryRoofGlow.position.set(0, 4.1, 0);
   root.add(foundryRoofGlow);
 
+  // 4.6. Angled Silver-Blue Moonlight Shafts illuminating main factory roads & outer loop crossroads!
+  addMoonlitWalkwayShaft(root, 0, -23.5, 0xa8d0ff, 0.22, -0.2, 6.4, 0.075);
+  addMoonlitWalkwayShaft(root, 0, 23.5, 0xa8d0ff, 0.22, -0.2, 6.4, 0.075);
+  addMoonlitWalkwayShaft(root, -22, 0, 0x9ec8ff, 0.22, -0.2, 5.6, 0.065);
+  addMoonlitWalkwayShaft(root, 22, 0, 0x9ec8ff, 0.22, -0.2, 5.6, 0.065);
+  addMoonlitWalkwayShaft(root, -23, -22, 0x9ec8ff, 0.22, -0.2, 5.2, 0.06);
+
   // 5. Four Corner Industrial Floodlight Towers outside perimeter + Distant Smokestack Horizon
   const towerCorners: Array<[number, number]> = [
     [-half - 1.5, -half - 1.5],
@@ -1054,6 +1130,13 @@ function buildCrimsonAsylumLandmarks(root: THREE.Group): void {
   addGuidingDoorwayBeacon(root, 0, 3.85, 11.3, 0x99f6e4, 0, 12.6, 2.2, 17);
   // Crimson emergency beacon over SW Morgue doorway
   addGuidingDoorwayBeacon(root, -22.7, 3.45, 28, 0xf87171, -21.5, 28, 1.9, 15);
+
+  // Cool Silver-Pale Moonlight Shafts on Asylum Walkways & Courtyards (high color contrast vs Red Blood/Scratch Marks!)
+  addMoonlitWalkwayShaft(root, -25, 0, 0xcbd9eb, 0.24, 0.22, 6.2, 0.075);
+  addMoonlitWalkwayShaft(root, 25, 0, 0xcbd9eb, 0.24, 0.22, 6.2, 0.075);
+  addMoonlitWalkwayShaft(root, 0, -24, 0xcbd9eb, 0.24, 0.22, 5.8, 0.068);
+  addMoonlitWalkwayShaft(root, 0, 24, 0xcbd9eb, 0.24, 0.22, 5.8, 0.068);
+  addMoonlitWalkwayShaft(root, 27, -27, 0xd4e2f2, 0.24, 0.22, 5.2, 0.062);
 
   // 4. SW Morgue Pitched Hospital Roof & Chimney + NE Isolation Courtyard Overhead Cage Arches
   const morgueRoof = new THREE.Mesh(new THREE.ConeGeometry(7.8, 2.4, 4), slateRoofMat);
@@ -1359,6 +1442,13 @@ function buildWhisperingCatacombsLandmarks(root: THREE.Group): void {
   addGuidingDoorwayBeacon(root, -22.35, 3.55, 0, 0xc4b5fd, -23.6, 0, 2.3, 18);
   addGuidingDoorwayBeacon(root, 11, 4.4, 0, 0x34d399, 11, 0, 2.2, 19);
   addGuidingDoorwayBeacon(root, 22.65, 3.4, 28, 0xfbbf24, 21.5, 28, 1.8, 15);
+
+  // Pale Silver-Cyan Moonlight Shafts lighting the Cobblestone Cemetery Avenues & Graveyard Loop Clearings!
+  addMoonlitWalkwayShaft(root, 0, -24, 0xb8ebe0, 0.25, -0.1, 6.2, 0.075);
+  addMoonlitWalkwayShaft(root, 2, 0, 0xb8ebe0, 0.25, -0.1, 5.6, 0.07);
+  addMoonlitWalkwayShaft(root, 27, 0, 0xb8ebe0, 0.25, -0.1, 6.0, 0.072);
+  addMoonlitWalkwayShaft(root, -27, 25, 0xb8ebe0, 0.25, -0.1, 5.0, 0.06);
+  addMoonlitWalkwayShaft(root, -27, -25, 0xb8ebe0, 0.25, -0.1, 5.0, 0.06);
 
   // 5. SE Bone Shack Pitched Mossy Roof
   const shackRoof = new THREE.Mesh(new THREE.ConeGeometry(7.7, 2.6, 4), slateMat);

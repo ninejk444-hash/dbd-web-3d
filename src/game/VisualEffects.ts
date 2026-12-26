@@ -81,15 +81,25 @@ function createScratchTexture(): THREE.CanvasTexture {
 
   ctx.lineCap = 'round';
   for (let i = 0; i < 6; i++) {
-    const x1 = 18 + Math.random() * 92;
-    const y1 = 10 + Math.random() * 25;
+    const x1 = 16 + Math.random() * 96;
+    const y1 = 8 + Math.random() * 24;
     const x2 = x1 + (Math.random() - 0.5) * 44;
-    const y2 = 95 + Math.random() * 24;
-    ctx.strokeStyle = i % 2 === 0 ? 'rgba(255, 76, 18, 0.92)' : 'rgba(255, 136, 36, 0.72)';
-    ctx.lineWidth = 3 + Math.random() * 4;
+    const y2 = 96 + Math.random() * 24;
+    const cx = (x1 + x2) * 0.5 + (Math.random() - 0.5) * 18;
+    // Vivid fiery ember-crimson outer claw mark
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(255, 62, 18, 0.98)' : 'rgba(255, 118, 28, 0.9)';
+    ctx.lineWidth = 4.2 + Math.random() * 4.2;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
-    ctx.quadraticCurveTo((x1 + x2) * 0.5 + (Math.random() - 0.5) * 18, 64, x2, y2);
+    ctx.quadraticCurveTo(cx, 64, x2, y2);
+    ctx.stroke();
+
+    // Hot golden-amber incandescent core for maximum legibility against cool dark floors
+    ctx.strokeStyle = 'rgba(255, 206, 92, 0.85)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, 64, x2, y2);
     ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(c);
@@ -104,19 +114,25 @@ function createBloodTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 128, 128);
 
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     const x = 64 + (Math.random() - 0.5) * 46;
     const y = 64 + (Math.random() - 0.5) * 46;
-    const r = 10 + Math.random() * 22;
+    const r = 11 + Math.random() * 22;
     const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-    g.addColorStop(0, 'rgba(138, 8, 8, 0.95)');
-    g.addColorStop(0.7, 'rgba(98, 5, 5, 0.72)');
-    g.addColorStop(1, 'rgba(70, 0, 0, 0)');
+    // Vivid glistening arterial scarlet standing out sharply against cool desaturated terrain
+    g.addColorStop(0, 'rgba(222, 18, 28, 0.98)');
+    g.addColorStop(0.58, 'rgba(156, 10, 16, 0.86)');
+    g.addColorStop(1, 'rgba(84, 0, 6, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
+  // Tiny wet specular glint so fresh blood reads clearly under moonlight
+  ctx.fillStyle = 'rgba(255, 155, 165, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(58, 56, 7, 3.5, -0.4, 0, Math.PI * 2);
+  ctx.fill();
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -211,8 +227,8 @@ export class VisualEffects {
     this.bloodTex = createBloodTexture();
     this.egcCrackTex = createEgcCrackTexture();
 
-    this.scratchGeo = new THREE.PlaneGeometry(1.45, 1.45);
-    this.bloodGeo = new THREE.PlaneGeometry(0.9, 0.9);
+    this.scratchGeo = new THREE.PlaneGeometry(1.55, 1.55);
+    this.bloodGeo = new THREE.PlaneGeometry(1.02, 1.02);
     this.noiseRingGeo = new THREE.TorusGeometry(0.95, 0.08, 8, 24);
     this.noiseCoreGeo = new THREE.SphereGeometry(0.42, 12, 12);
     this.sparkGeo = new THREE.BoxGeometry(0.035, 0.035, 0.14);
@@ -442,16 +458,18 @@ export class VisualEffects {
     const mat = new THREE.MeshBasicMaterial({
       map: this.scratchTex,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.9,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
+      toneMapped: false,
     });
     const mesh = new THREE.Mesh(this.scratchGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = Math.random() * Math.PI * 2;
     mesh.position.set(
       x + (Math.random() - 0.5) * 0.9,
-      0.045,
+      0.095, // Above all indoor concrete/tile/wood floor meshes (y=0.06) & decals (y=0.085)!
       z + (Math.random() - 0.5) * 0.9,
     );
     mesh.visible = this.viewerIsKiller;
@@ -462,7 +480,7 @@ export class VisualEffects {
       mat,
       age: 0,
       lifetime: 10.0,
-      baseOpacity: 0.78,
+      baseOpacity: 0.9,
       position: mesh.position.clone(),
     });
   }
@@ -477,13 +495,18 @@ export class VisualEffects {
     const mat = new THREE.MeshBasicMaterial({
       map: this.bloodTex,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.94,
       depthWrite: false,
+      toneMapped: false,
     });
     const mesh = new THREE.Mesh(this.bloodGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = Math.random() * Math.PI * 2;
-    mesh.position.set(x + (Math.random() - 0.5) * 0.35, 0.038, z + (Math.random() - 0.5) * 0.35);
+    mesh.position.set(
+      x + (Math.random() - 0.5) * 0.35,
+      0.09, // Above all indoor concrete/tile/wood floor meshes (y=0.06) & floor decals (y=0.085)!
+      z + (Math.random() - 0.5) * 0.35,
+    );
     this.scene.add(mesh);
 
     this.bloodPools.push({
@@ -491,7 +514,7 @@ export class VisualEffects {
       mat,
       age: 0,
       lifetime: 14.0,
-      baseOpacity: 0.85,
+      baseOpacity: 0.94,
       position: mesh.position.clone(),
     });
   }

@@ -44,12 +44,23 @@ const HorrorGradeShader = {
 
       // Subtle cinematic contrast & per-map shadow color grading
       float lum = dot(col, vec3(0.299, 0.587, 0.114));
-      vec3 highlightTint = vec3(1.04, 1.01, 0.96);
+      vec3 highlightTint = vec3(1.04, 1.02, 0.98);
       col *= mix(uShadowTint, highlightTint, smoothstep(0.08, 0.68, lum));
 
-      // Preserve vivid horror reds (Red Stain, blood, Hook lanterns)
+      // Color Contrast Discipline: gently desaturate dark muted walls/ground while preserving
+      // vivid gameplay signal hues (Blood, Red Stain, Scratch Marks, Gold/Cyan Auras)!
+      float maxC = max(col.r, max(col.g, col.b));
+      float minC = min(col.r, min(col.g, col.b));
+      float chroma = maxC - minC;
+      float signalMask = smoothstep(0.14, 0.34, chroma);
+      vec3 gray = vec3(dot(col, vec3(0.299, 0.587, 0.114)));
+      col = mix(mix(col, gray, 0.16), col, signalMask);
+
+      // Boost vivid horror reds & warm embers (Red Stain, Blood Pools, Scratch Marks, Hook lanterns)
       float redness = max(0.0, col.r - max(col.g, col.b));
-      col.r += redness * 0.14;
+      col.r += redness * 0.2;
+      float warmth = max(0.0, min(col.r, col.g) - col.b);
+      col.rg += vec2(warmth * 0.08, warmth * 0.04);
 
       // Slight S-curve contrast without crushing silhouettes
       col = mix(col, col * col * (3.0 - 2.0 * col), 0.16);
