@@ -18,6 +18,7 @@ const HorrorGradeShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
     uGrainAmount: { value: 0.032 },
+    uShadowTint: { value: new THREE.Vector3(0.86, 0.94, 1.08) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -30,6 +31,7 @@ const HorrorGradeShader = {
     uniform sampler2D tDiffuse;
     uniform float uTime;
     uniform float uGrainAmount;
+    uniform vec3 uShadowTint;
     varying vec2 vUv;
 
     float rand(vec2 co) {
@@ -40,11 +42,10 @@ const HorrorGradeShader = {
       vec4 texel = texture2D(tDiffuse, vUv);
       vec3 col = texel.rgb;
 
-      // Subtle cinematic contrast & cool moonlight shadows
+      // Subtle cinematic contrast & per-map shadow color grading
       float lum = dot(col, vec3(0.299, 0.587, 0.114));
-      vec3 shadowTint = vec3(0.86, 0.94, 1.08);
       vec3 highlightTint = vec3(1.04, 1.01, 0.96);
-      col *= mix(shadowTint, highlightTint, smoothstep(0.08, 0.68, lum));
+      col *= mix(uShadowTint, highlightTint, smoothstep(0.08, 0.68, lum));
 
       // Preserve vivid horror reds (Red Stain, blood, Hook lanterns)
       float redness = max(0.0, col.r - max(col.g, col.b));
@@ -88,6 +89,9 @@ export class RenderEngine {
   private rimLight: THREE.DirectionalLight;
   private moonMat!: THREE.MeshBasicMaterial;
   private haloMat!: THREE.MeshBasicMaterial;
+  private moonMesh!: THREE.Mesh;
+  private haloMesh!: THREE.Mesh;
+  private fogWispMat!: THREE.MeshBasicMaterial;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private skyMeshes: THREE.Mesh[] = [];
   private contextLost = false;
@@ -237,6 +241,7 @@ export class RenderEngine {
     const moon = new THREE.Mesh(moonGeo, this.moonMat);
     moon.position.set(62, 68, -56);
     this.scene.add(moon);
+    this.moonMesh = moon;
     this.skyMeshes.push(moon);
 
     const haloGeo = new THREE.SphereGeometry(12.5, 20, 20);
@@ -249,11 +254,12 @@ export class RenderEngine {
     const halo = new THREE.Mesh(haloGeo, this.haloMat);
     halo.position.copy(moon.position);
     this.scene.add(halo);
+    this.haloMesh = halo;
     this.skyMeshes.push(halo);
   }
 
   /**
-   * Dynamically re-themes sky, moon, fog density, lighting, and floating mist particles for the active map!
+   * Dynamically re-themes sky, moon, fog density, lighting, shader grading, and mist wisps for the active map!
    */
   applyMapTheme(theme: MapThemeBlueprint): void {
     const fogColor = new THREE.Color(theme.fogColor);
@@ -270,8 +276,22 @@ export class RenderEngine {
     this.rimLight.color.setHex(theme.rimLightColor);
     this.moonMat?.color.setHex(theme.moonColor);
     this.haloMat?.color.setHex(theme.haloColor);
+    if (this.moonMesh && this.haloMesh) {
+      this.moonMesh.position.set(theme.moonPos[0], theme.moonPos[1], theme.moonPos[2]);
+      this.haloMesh.position.copy(this.moonMesh.position);
+      this.moonMesh.scale.setScalar(theme.moonScale);
+      this.haloMesh.scale.setScalar(theme.moonScale);
+    }
     const mistMat = this.mistParticles.material as THREE.PointsMaterial;
     mistMat.color.setHex(theme.mistColor);
+    this.fogWispMat?.color.setHex(theme.mistColor);
+    if (this.horrorPass?.uniforms?.uShadowTint) {
+      (this.horrorPass.uniforms.uShadowTint.value as THREE.Vector3).set(
+        theme.shadowTint[0],
+        theme.shadowTint[1],
+        theme.shadowTint[2],
+      );
+    }
   }
 
   private createMistParticles(): { points: THREE.Points; positions: Float32Array } {
@@ -309,6 +329,7 @@ export class RenderEngine {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    this.fogWispMat = mat;
 
     const geo = new THREE.PlaneGeometry(18, 18);
     for (let i = 0; i < 28; i++) {

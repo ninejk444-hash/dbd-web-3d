@@ -13,8 +13,13 @@ import type {
   WorldInteractable,
 } from '../core/Types';
 import {
+  buildBiomeLandmarksAndTerrain,
+  createBiomeCrateProp,
+  createBiomeCylinderProp,
+  createBiomeTree,
+} from '../engine/MapBiomeProps';
+import {
   createChestModel,
-  createDeadTree,
   createExitGateModel,
   createGeneratorModel,
   createHatchModel,
@@ -59,6 +64,10 @@ export class MapBuilder {
   private woodMat: THREE.MeshStandardMaterial;
   private concreteMat: THREE.MeshStandardMaterial;
   private ironMat: THREE.MeshStandardMaterial;
+  private asylumWallMat: THREE.MeshStandardMaterial;
+  private asylumTileMat: THREE.MeshStandardMaterial;
+  private catacombStoneMat: THREE.MeshStandardMaterial;
+  private cobbleMat: THREE.MeshStandardMaterial;
   private sharedMaterials: Set<THREE.Material>;
   private mapRoot: THREE.Group | null = null;
 
@@ -114,12 +123,45 @@ export class MapBuilder {
       roughness: 0.72,
       metalness: 0.68,
     });
+    this.asylumWallMat = new THREE.MeshStandardMaterial({
+      map: tex.asylumWallSet.map,
+      normalMap: tex.asylumWallSet.normalMap,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      roughnessMap: tex.asylumWallSet.roughnessMap,
+      roughness: 0.88,
+    });
+    this.asylumTileMat = new THREE.MeshStandardMaterial({
+      map: tex.asylumTileSet.map,
+      normalMap: tex.asylumTileSet.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: tex.asylumTileSet.roughnessMap,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    this.catacombStoneMat = new THREE.MeshStandardMaterial({
+      map: tex.catacombStoneSet.map,
+      normalMap: tex.catacombStoneSet.normalMap,
+      normalScale: new THREE.Vector2(1.3, 1.3),
+      roughnessMap: tex.catacombStoneSet.roughnessMap,
+      roughness: 0.92,
+    });
+    this.cobbleMat = new THREE.MeshStandardMaterial({
+      map: tex.cobblePathSet.map,
+      normalMap: tex.cobblePathSet.normalMap,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: tex.cobblePathSet.roughnessMap,
+      roughness: 0.88,
+    });
     this.sharedMaterials = new Set<THREE.Material>([
       this.brickMat,
       this.metalWallMat,
       this.woodMat,
       this.concreteMat,
       this.ironMat,
+      this.asylumWallMat,
+      this.asylumTileMat,
+      this.catacombStoneMat,
+      this.cobbleMat,
     ]);
   }
 
@@ -217,6 +259,8 @@ export class MapBuilder {
   private materialFor(kind: WallMaterialKind): THREE.Material {
     if (kind === 'metal') return this.metalWallMat;
     if (kind === 'wood') return this.woodMat;
+    if (kind === 'plaster') return this.asylumWallMat;
+    if (kind === 'stone') return this.catacombStoneMat;
     return this.brickMat;
   }
 
@@ -239,12 +283,19 @@ export class MapBuilder {
     return mesh;
   }
 
-  private addCrateStack(root: THREE.Group, cx: number, cz: number, w = 1.6, h = 1.8, d = 1.6): void {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.woodMat);
-    mesh.position.set(cx, h * 0.5, cz);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    root.add(mesh);
+  private addCrateStack(
+    root: THREE.Group,
+    mapId: MapId,
+    cx: number,
+    cz: number,
+    w = 1.6,
+    h = 1.8,
+    d = 1.6,
+    index = 0,
+  ): void {
+    const prop = createBiomeCrateProp(mapId, w, h, d, index);
+    prop.position.set(cx, 0, cz);
+    root.add(prop);
     this.collision.addBox(cx, h * 0.5, cz, w, h, d, 'prop', true);
   }
 
@@ -252,15 +303,22 @@ export class MapBuilder {
     const tex = TextureFactory.get();
     const size = GAME_CONFIG.MAP_SIZE;
 
-    // Ground plane with full PBR Normal + Roughness tinted per map biome
+    // Distinct per-biome PBR ground terrain texture (industrial slag vs cracked hospital flagstones vs mossy graveyard earth)
+    const groundSet =
+      layout.id === 'blood_asylum'
+        ? tex.asylumGroundSet
+        : layout.id === 'graveyard_woods'
+          ? tex.catacombGroundSet
+          : tex.foundryGroundSet;
+
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(size + 36, size + 36),
       new THREE.MeshStandardMaterial({
         color: layout.theme.groundTint,
-        map: tex.groundSet.map,
-        normalMap: tex.groundSet.normalMap,
-        normalScale: new THREE.Vector2(1.1, 1.1),
-        roughnessMap: tex.groundSet.roughnessMap,
+        map: groundSet.map,
+        normalMap: groundSet.normalMap,
+        normalScale: new THREE.Vector2(1.15, 1.15),
+        roughnessMap: groundSet.roughnessMap,
         roughness: 0.92,
         metalness: 0.08,
       }),
@@ -271,7 +329,15 @@ export class MapBuilder {
 
     for (const fl of layout.structures.floors) {
       const mat =
-        fl.material === 'wood' ? this.woodMat : fl.material === 'brick' ? this.brickMat : this.concreteMat;
+        fl.material === 'asylum_tile'
+          ? this.asylumTileMat
+          : fl.material === 'cobble'
+            ? this.cobbleMat
+            : fl.material === 'wood'
+              ? this.woodMat
+              : fl.material === 'brick'
+                ? this.brickMat
+                : this.concreteMat;
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(fl.w, 0.06, fl.d), mat);
       mesh.position.set(fl.cx, 0.03, fl.cz);
       mesh.receiveShadow = true;
@@ -298,15 +364,18 @@ export class MapBuilder {
       pl.position.set(lt.x, lt.y, lt.z);
       root.add(pl);
     }
+
+    // Build unmistakable per-map landmarks, rooftops, roads, puddles & perimeter accents!
+    buildBiomeLandmarksAndTerrain(layout.id, root);
   }
 
   private buildWallsAndCratesFromLayout(layout: MapLayoutBlueprint, root: THREE.Group): void {
     for (const w of layout.walls) {
       this.addWall(root, w.cx, w.cz, w.lenX, w.lenZ, w.height, this.materialFor(w.material), w.blocksCamera ?? true);
     }
-    for (const c of layout.crates) {
-      this.addCrateStack(root, c.cx, c.cz, c.w, c.h, c.d);
-    }
+    layout.crates.forEach((c, idx) => {
+      this.addCrateStack(root, layout.id, c.cx, c.cz, c.w, c.h, c.d, idx);
+    });
   }
 
   private buildInteractablesFromLayout(layout: MapLayoutBlueprint, root: THREE.Group): void {
@@ -583,33 +652,27 @@ export class MapBuilder {
 
   private placeForestAndPropsFromLayout(layout: MapLayoutBlueprint, root: THREE.Group): void {
     layout.trees.forEach(([x, z], i) => {
-      const tree = createDeadTree(i + 1);
+      const tree = createBiomeTree(layout.id, i + 1);
       tree.position.set(x, 0, z);
       root.add(tree);
       this.collision.addCylinder(x, z, 0.45, 5.5, 'tree', false);
     });
 
-    const barrelMat = new THREE.MeshStandardMaterial({
-      color: 0x3b2a26,
-      roughness: 0.72,
-      metalness: 0.55,
-    });
-    for (const [bx, bz] of layout.barrels) {
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 1.05, 10), barrelMat);
-      barrel.position.set(bx, 0.525, bz);
-      barrel.castShadow = true;
-      barrel.receiveShadow = true;
-      root.add(barrel);
+    layout.barrels.forEach(([bx, bz], idx) => {
+      const prop = createBiomeCylinderProp(layout.id, idx);
+      prop.position.set(bx, 0, bz);
+      root.add(prop);
       this.collision.addCylinder(bx, bz, 0.42, 1.1, 'prop', false);
-    }
+    });
 
-    // Distant silhouette forest ring OUTSIDE perimeter wall (pure visual depth in fog)
-    for (let i = 0; i < 36; i++) {
-      const angle = (i / 36) * Math.PI * 2;
+    // Distant silhouette tree ring OUTSIDE perimeter wall (sparse around Asylum wings, dense around Catacombs)
+    const outerCount = layout.id === 'blood_asylum' ? 18 : layout.id === 'graveyard_woods' ? 42 : 30;
+    for (let i = 0; i < outerCount; i++) {
+      const angle = (i / outerCount) * Math.PI * 2;
       const dist = 48 + (i % 4) * 5;
       const tx = Math.cos(angle) * dist;
       const tz = Math.sin(angle) * dist;
-      const tree = createDeadTree(i + 40);
+      const tree = createBiomeTree(layout.id, i + 40);
       tree.position.set(tx, 0, tz);
       tree.scale.setScalar(1.35);
       root.add(tree);

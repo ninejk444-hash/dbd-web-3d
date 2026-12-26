@@ -1,7 +1,7 @@
 import { GAME_CONFIG, type MapId } from '../core/GameConfig';
 import type { MapZone } from '../core/Types';
 
-export type WallMaterialKind = 'brick' | 'metal' | 'wood';
+export type WallMaterialKind = 'brick' | 'metal' | 'wood' | 'plaster' | 'stone';
 
 export interface WallBlueprint {
   cx: number;
@@ -91,11 +91,14 @@ export interface MapThemeBlueprint {
   fogDensity: number;
   moonColor: number;
   haloColor: number;
+  moonPos: [number, number, number];
+  moonScale: number;
   hemiSkyColor: number;
   hemiGroundColor: number;
   moonLightColor: number;
   rimLightColor: number;
   mistColor: number;
+  shadowTint: [number, number, number];
   groundTint: number;
   brickTint: number;
   metalTint: number;
@@ -103,7 +106,13 @@ export interface MapThemeBlueprint {
 }
 
 export interface MapStructureVisuals {
-  floors: Array<{ cx: number; cz: number; w: number; d: number; material: 'concrete' | 'wood' | 'brick' }>;
+  floors: Array<{
+    cx: number;
+    cz: number;
+    w: number;
+    d: number;
+    material: 'concrete' | 'wood' | 'brick' | 'asylum_tile' | 'cobble';
+  }>;
   roofs: Array<{ cx: number; y: number; cz: number; w: number; h: number; d: number; material: 'metal' | 'iron' | 'wood' | 'brick' }>;
   lights: Array<{ x: number; y: number; z: number; color: number; intensity: number; distance: number; decay: number }>;
 }
@@ -217,14 +226,17 @@ export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
   badgeColor: '#60a5fa',
   theme: {
     fogColor: 0x0d1522,
-    fogDensity: 0.022,
+    fogDensity: 0.021,
     moonColor: 0xd9ebff,
     haloColor: 0x456996,
+    moonPos: [62, 68, -56],
+    moonScale: 1.0,
     hemiSkyColor: 0x5578a8,
     hemiGroundColor: 0x1e2420,
     moonLightColor: 0x9bc2f2,
-    rimLightColor: 0x475c7a,
+    rimLightColor: 0x594236,
     mistColor: 0x99b3cc,
+    shadowTint: [0.85, 0.94, 1.09],
     groundTint: 0xffffff,
     brickTint: 0xffffff,
     metalTint: 0xffffff,
@@ -422,24 +434,27 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
   descTh: 'ตึกผู้ป่วยจิตเวชใต้จันทราสีเลือด โถงแคบซับซ้อน ประตูทางออกตะวันตก-ตะวันออก',
   badgeColor: '#f87171',
   theme: {
-    fogColor: 0x1a0c11,
-    fogDensity: 0.0235,
-    moonColor: 0xff8f85,
-    haloColor: 0x991b1b,
-    hemiSkyColor: 0x8a4854,
-    hemiGroundColor: 0x241418,
+    fogColor: 0x1b0b11,
+    fogDensity: 0.0215,
+    moonColor: 0xff6b6b,
+    haloColor: 0xb91c1c,
+    moonPos: [-52, 42, -56],
+    moonScale: 1.65,
+    hemiSkyColor: 0x9c5560,
+    hemiGroundColor: 0x2a181e,
     moonLightColor: 0xfca5a5,
-    rimLightColor: 0x5c2b3a,
-    mistColor: 0xd99da2,
-    groundTint: 0xb89698,
-    brickTint: 0xc9a7ab,
-    metalTint: 0xa89298,
-    woodTint: 0xa68984,
+    rimLightColor: 0x733548,
+    mistColor: 0xe6a1a8,
+    shadowTint: [1.07, 0.87, 0.91],
+    groundTint: 0xd4c2c6,
+    brickTint: 0xd8c8cb,
+    metalTint: 0xb8a8ae,
+    woodTint: 0xb09692,
   },
   structures: {
     floors: [
-      { cx: 0, cz: 0, w: 22.2, d: 22.2, material: 'concrete' },
-      { cx: -28, cz: 28, w: 10.2, d: 10.2, material: 'concrete' },
+      { cx: 0, cz: 0, w: 22.2, d: 22.2, material: 'asylum_tile' },
+      { cx: -28, cz: 28, w: 10.2, d: 10.2, material: 'asylum_tile' },
       { cx: 27, cz: -27, w: 12.2, d: 12.2, material: 'concrete' },
     ],
     roofs: [
@@ -470,45 +485,45 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
     { id: 'south_lawn', nameTh: 'สนามหญ้าใต้', nameEn: 'South Asylum Lawn', minX: -16, maxX: 16, minZ: 14, maxZ: 42 },
   ],
   walls: [
-    ...makePerimeterWalls({ west: true, east: true }, 'brick'),
+    ...makePerimeterWalls({ west: true, east: true }, 'plaster'),
 
-    // Central Asylum Main Ward (22m x 22m, h = 4.4)
+    // Central Asylum Main Ward (22m x 22m, h = 4.4 — institutional plaster + teal wainscoting)
     // North outer wall (door at x=-2..2, window at x=6.5)
-    { cx: -6.5, cz: -11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'brick' },
-    { cx: 3.85, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'brick' },
-    { cx: 9.15, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'brick' },
+    { cx: -6.5, cz: -11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'plaster' },
+    { cx: 3.85, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+    { cx: 9.15, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
     // South outer wall (door at x=-2..2, window at x=-6.5)
-    { cx: -9.15, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'brick' },
-    { cx: -3.85, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'brick' },
-    { cx: 6.5, cz: 11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'brick' },
+    { cx: -9.15, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+    { cx: -3.85, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+    { cx: 6.5, cz: 11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'plaster' },
     // West outer wall (wide central door z=-2..2)
-    { cx: -11, cz: -6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'brick' },
-    { cx: -11, cz: 6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'brick' },
+    { cx: -11, cz: -6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'plaster' },
+    { cx: -11, cz: 6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'plaster' },
     // East outer wall (wide central door z=-2..2)
-    { cx: 11, cz: -6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'brick' },
-    { cx: 11, cz: 6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'brick' },
+    { cx: 11, cz: -6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'plaster' },
+    { cx: 11, cz: 6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'plaster' },
     // Interior corridor walls creating Ward rooms + center pallet choke at (0, 0)
-    { cx: -2.2, cz: 0, lenX: 1.5, lenZ: 1.5, height: 3.8, material: 'brick' },
-    { cx: 2.2, cz: 0, lenX: 1.5, lenZ: 1.5, height: 3.8, material: 'brick' },
-    { cx: -6.8, cz: -2.5, lenX: 4.4, lenZ: 0.4, height: 3.6, material: 'metal' },
-    { cx: 6.8, cz: 2.5, lenX: 4.4, lenZ: 0.4, height: 3.6, material: 'metal' },
+    { cx: -2.2, cz: 0, lenX: 1.5, lenZ: 1.5, height: 3.8, material: 'plaster' },
+    { cx: 2.2, cz: 0, lenX: 1.5, lenZ: 1.5, height: 3.8, material: 'plaster' },
+    { cx: -6.8, cz: -2.5, lenX: 4.4, lenZ: 0.4, height: 3.6, material: 'plaster' },
+    { cx: 6.8, cz: 2.5, lenX: 4.4, lenZ: 0.4, height: 3.6, material: 'plaster' },
 
     // SW Ruined Morgue (10m x 10m shack-style building, window on north wall, pallet on east doorway)
-    { cx: -28, cz: 33, lenX: 10.2, lenZ: 0.4, height: 3.8, material: 'brick' },
-    { cx: -31.5, cz: 23, lenX: 3.0, lenZ: 0.4, height: 3.8, material: 'brick' },
-    { cx: -25.7, cz: 23, lenX: 5.4, lenZ: 0.4, height: 3.8, material: 'brick' },
-    { cx: -33, cz: 24.9, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'brick' },
-    { cx: -33, cz: 31.1, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'brick' },
-    { cx: -23, cz: 24.9, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'brick' },
-    { cx: -23, cz: 31.1, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'brick' },
+    { cx: -28, cz: 33, lenX: 10.2, lenZ: 0.4, height: 3.8, material: 'plaster' },
+    { cx: -31.5, cz: 23, lenX: 3.0, lenZ: 0.4, height: 3.8, material: 'plaster' },
+    { cx: -25.7, cz: 23, lenX: 5.4, lenZ: 0.4, height: 3.8, material: 'plaster' },
+    { cx: -33, cz: 24.9, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'plaster' },
+    { cx: -33, cz: 31.1, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'plaster' },
+    { cx: -23, cz: 24.9, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'plaster' },
+    { cx: -23, cz: 31.1, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'plaster' },
 
     // NE Isolation Courtyard (12m x 12m walled garden, 2 windows + pallet opening)
-    { cx: 24.1, cz: -33, lenX: 6.2, lenZ: 0.4, height: 3.6, material: 'brick' },
-    { cx: 31.0, cz: -33, lenX: 4.2, lenZ: 0.4, height: 3.6, material: 'brick' },
-    { cx: 21, cz: -29.8, lenX: 0.4, lenZ: 6.4, height: 3.6, material: 'brick' },
-    { cx: 33, cz: -29.8, lenX: 0.4, lenZ: 6.4, height: 3.6, material: 'brick' },
-    { cx: 33, cz: -22.8, lenX: 0.4, lenZ: 4.4, height: 3.6, material: 'brick' },
-    { cx: 28.5, cz: -21, lenX: 9.0, lenZ: 0.4, height: 3.6, material: 'brick' },
+    { cx: 24.1, cz: -33, lenX: 6.2, lenZ: 0.4, height: 3.6, material: 'plaster' },
+    { cx: 31.0, cz: -33, lenX: 4.2, lenZ: 0.4, height: 3.6, material: 'plaster' },
+    { cx: 21, cz: -29.8, lenX: 0.4, lenZ: 6.4, height: 3.6, material: 'plaster' },
+    { cx: 33, cz: -29.8, lenX: 0.4, lenZ: 6.4, height: 3.6, material: 'plaster' },
+    { cx: 33, cz: -22.8, lenX: 0.4, lenZ: 4.4, height: 3.6, material: 'plaster' },
+    { cx: 28.5, cz: -21, lenX: 9.0, lenZ: 0.4, height: 3.6, material: 'plaster' },
 
     // NW Patient Annex Loop (L-T walls)
     { cx: -30.5, cz: -30, lenX: 5.0, lenZ: 0.4, height: 3.5, material: 'metal' },
@@ -607,6 +622,7 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
   barrels: [
     [-14, -5], [14, 5], [-14, 6], [14, -6], [-6, -15], [6, 15],
     [-25, 16], [25, -14], [-35, -34], [35, 34],
+    [-6.2, -7.2], [6.2, 7.2], [-29, -4.5], [29, 4.5],
   ],
   survivorSpawns: [
     [-30, -14],
@@ -643,25 +659,28 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
   descTh: 'โบสถ์ร้างและสุสานกลางป่าหมอกเขียวมรณะ แนวต้นไม้ทึบ ประตูทางออกเหนือ-ตะวันออก',
   badgeColor: '#34d399',
   theme: {
-    fogColor: 0x091716,
-    fogDensity: 0.024,
-    moonColor: 0xcffafe,
-    haloColor: 0x115e59,
-    hemiSkyColor: 0x4b807a,
-    hemiGroundColor: 0x16241f,
+    fogColor: 0x071815,
+    fogDensity: 0.0225,
+    moonColor: 0xd1fae5,
+    haloColor: 0x0f766e,
+    moonPos: [18, 56, -72],
+    moonScale: 1.25,
+    hemiSkyColor: 0x458a7e,
+    hemiGroundColor: 0x12261e,
     moonLightColor: 0xa7f3d0,
-    rimLightColor: 0x3b4d70,
-    mistColor: 0x86efac,
-    groundTint: 0x8ea89c,
-    brickTint: 0x9aa8a4,
-    metalTint: 0x8a9c99,
-    woodTint: 0x8a9480,
+    rimLightColor: 0x523f8a,
+    mistColor: 0x6ee7b7,
+    shadowTint: [0.82, 1.06, 0.96],
+    groundTint: 0xa6c4b4,
+    brickTint: 0xa2b5ad,
+    metalTint: 0x8ea39e,
+    woodTint: 0x86947c,
   },
   structures: {
     floors: [
       { cx: -13, cz: 0, w: 18.2, d: 16.2, material: 'wood' },
       { cx: 28, cz: 28, w: 10.2, d: 10.2, material: 'wood' },
-      { cx: 11, cz: 0, w: 12.0, d: 12.0, material: 'concrete' },
+      { cx: 11, cz: 0, w: 12.0, d: 12.0, material: 'cobble' },
     ],
     roofs: [
       // Sunken Chapel wooden roof beams
@@ -689,31 +708,31 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
     { id: 'east_gate', nameTh: 'ลานประตูทางออกทิศตะวันออก', nameEn: 'East Exit Yard', minX: 20, maxX: 42, minZ: -14, maxZ: 14 },
   ],
   walls: [
-    ...makePerimeterWalls({ north: true, east: true }, 'brick'),
+    ...makePerimeterWalls({ north: true, east: true }, 'stone'),
 
-    // West-Central Sunken Chapel (18m x 16m centered at x=-13, z=0)
+    // West-Central Sunken Gothic Chapel (18m x 16m centered at x=-13, z=0 — mossy medieval stone)
     // North chapel wall (window at x=-9.5)
-    { cx: -18.5, cz: -8, lenX: 7.0, lenZ: 0.42, height: 4.3, material: 'brick' },
-    { cx: -12.6, cz: -8, lenX: 4.6, lenZ: 0.42, height: 4.3, material: 'brick' },
-    { cx: -6.35, cz: -8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'brick' },
+    { cx: -18.5, cz: -8, lenX: 7.0, lenZ: 0.42, height: 4.3, material: 'stone' },
+    { cx: -12.6, cz: -8, lenX: 4.6, lenZ: 0.42, height: 4.3, material: 'stone' },
+    { cx: -6.35, cz: -8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'stone' },
     // South chapel wall (window at x=-16.5)
-    { cx: -19.65, cz: 8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'brick' },
-    { cx: -13.4, cz: 8, lenX: 4.6, lenZ: 0.42, height: 4.3, material: 'brick' },
-    { cx: -7.5, cz: 8, lenX: 7.0, lenZ: 0.42, height: 4.3, material: 'brick' },
+    { cx: -19.65, cz: 8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'stone' },
+    { cx: -13.4, cz: 8, lenX: 4.6, lenZ: 0.42, height: 4.3, material: 'stone' },
+    { cx: -7.5, cz: 8, lenX: 7.0, lenZ: 0.42, height: 4.3, material: 'stone' },
     // West & East chapel walls (central doorways z=-2..2)
-    { cx: -22, cz: -5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'brick' },
-    { cx: -22, cz: 5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'brick' },
-    { cx: -4, cz: -5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'brick' },
-    { cx: -4, cz: 5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'brick' },
+    { cx: -22, cz: -5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'stone' },
+    { cx: -22, cz: 5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'stone' },
+    { cx: -4, cz: -5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'stone' },
+    { cx: -4, cz: 5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'stone' },
     // Chapel interior pillars framing altar pallet at (-13, 0)
-    { cx: -15.2, cz: 0, lenX: 1.4, lenZ: 1.4, height: 3.7, material: 'brick' },
-    { cx: -10.8, cz: 0, lenX: 1.4, lenZ: 1.4, height: 3.7, material: 'brick' },
+    { cx: -15.2, cz: 0, lenX: 1.4, lenZ: 1.4, height: 3.7, material: 'stone' },
+    { cx: -10.8, cz: 0, lenX: 1.4, lenZ: 1.4, height: 3.7, material: 'stone' },
 
     // Ritual Clearing 4 corner stone monoliths around (11, 0)
-    { cx: 6, cz: -6, lenX: 1.8, lenZ: 1.8, height: 3.4, material: 'brick' },
-    { cx: 16, cz: -6, lenX: 1.8, lenZ: 1.8, height: 3.4, material: 'brick' },
-    { cx: 6, cz: 6, lenX: 1.8, lenZ: 1.8, height: 3.4, material: 'brick' },
-    { cx: 16, cz: 6, lenX: 1.8, lenZ: 1.8, height: 3.4, material: 'brick' },
+    { cx: 6, cz: -6, lenX: 1.8, lenZ: 1.8, height: 3.4, material: 'stone' },
+    { cx: 16, cz: -6, lenX: 1.8, lenZ: 1.8, height: 3.4, material: 'stone' },
+    { cx: 6, cz: 6, lenX: 1.8, lenZ: 1.8, height: 3.4, material: 'stone' },
+    { cx: 16, cz: 6, lenX: 1.8, lenZ: 1.8, height: 3.4, material: 'stone' },
 
     // SE Bone Shack (10m x 10m centered at 28, 28 — window on north wall, pallet on west doorway!)
     { cx: 28, cz: 33, lenX: 10.2, lenZ: 0.38, height: 3.8, material: 'wood' },
@@ -724,18 +743,18 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
     { cx: 33, cz: 24.9, lenX: 0.38, lenZ: 3.8, height: 3.8, material: 'wood' },
     { cx: 33, cz: 31.1, lenX: 0.38, lenZ: 3.8, height: 3.8, material: 'wood' },
 
-    // NW Mausoleum Ruins (L-T brick loop)
-    { cx: -31.2, cz: -31, lenX: 3.6, lenZ: 0.4, height: 3.6, material: 'brick' },
-    { cx: -25.4, cz: -31, lenX: 4.8, lenZ: 0.4, height: 3.6, material: 'brick' },
-    { cx: -33, cz: -28.0, lenX: 0.4, lenZ: 6.0, height: 3.6, material: 'brick' },
-    { cx: -22, cz: -28.6, lenX: 0.4, lenZ: 3.6, height: 3.6, material: 'brick' },
-    { cx: -22, cz: -22.8, lenX: 0.4, lenZ: 4.8, height: 3.6, material: 'brick' },
+    // NW Mausoleum Ruins (L-T stone loop)
+    { cx: -31.2, cz: -31, lenX: 3.6, lenZ: 0.4, height: 3.6, material: 'stone' },
+    { cx: -25.4, cz: -31, lenX: 4.8, lenZ: 0.4, height: 3.6, material: 'stone' },
+    { cx: -33, cz: -28.0, lenX: 0.4, lenZ: 6.0, height: 3.6, material: 'stone' },
+    { cx: -22, cz: -28.6, lenX: 0.4, lenZ: 3.6, height: 3.6, material: 'stone' },
+    { cx: -22, cz: -22.8, lenX: 0.4, lenZ: 4.8, height: 3.6, material: 'stone' },
 
     // NE Catacombs Loop
-    { cx: 21, cz: -29, lenX: 0.4, lenZ: 6.0, height: 3.5, material: 'brick' },
-    { cx: 24.2, cz: -32, lenX: 6.4, lenZ: 0.4, height: 3.5, material: 'brick' },
-    { cx: 31, cz: -29.2, lenX: 0.4, lenZ: 5.6, height: 3.5, material: 'brick' },
-    { cx: 31, cz: -22.2, lenX: 0.4, lenZ: 5.2, height: 3.5, material: 'brick' },
+    { cx: 21, cz: -29, lenX: 0.4, lenZ: 6.0, height: 3.5, material: 'stone' },
+    { cx: 24.2, cz: -32, lenX: 6.4, lenZ: 0.4, height: 3.5, material: 'stone' },
+    { cx: 31, cz: -29.2, lenX: 0.4, lenZ: 5.6, height: 3.5, material: 'stone' },
+    { cx: 31, cz: -22.2, lenX: 0.4, lenZ: 5.2, height: 3.5, material: 'stone' },
 
     // SW Whispering Woods Fence Loop
     { cx: -31.0, cz: 21, lenX: 5.0, lenZ: 0.38, height: 3.4, material: 'wood' },
@@ -826,7 +845,10 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
     [15, -28], [15, 34], [-35, -3], [34, -30],
   ],
   barrels: [
+    // Rendered as tilted Gothic Stone Tombstones, Celtic Crosses & Emerald Stone Lanterns!
     [-2, -9], [-2, 9], [18, -2], [18, 4], [-24, -18], [21, 22], [-18, 16], [12, -14],
+    [-9, -15], [-16, -15], [-9, 15], [-16, 15], [4, -17], [4, 17],
+    [22, -14], [25, -8], [-29, -8], [-29, 8],
   ],
   survivorSpawns: [
     [-25, 13],

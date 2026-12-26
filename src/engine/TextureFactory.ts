@@ -127,6 +127,14 @@ export interface PBRTextureSet {
 export interface TextureLibrary {
   ground: THREE.CanvasTexture;
   groundSet: PBRTextureSet;
+  foundryGroundSet: PBRTextureSet;
+  asylumGroundSet: PBRTextureSet;
+  asylumTileSet: PBRTextureSet;
+  asylumWallSet: PBRTextureSet;
+  catacombGroundSet: PBRTextureSet;
+  catacombStoneSet: PBRTextureSet;
+  cobblePathSet: PBRTextureSet;
+  roadAsphaltSet: PBRTextureSet;
   brickWall: THREE.CanvasTexture;
   brickSet: PBRTextureSet;
   corrugatedMetal: THREE.CanvasTexture;
@@ -152,6 +160,14 @@ export class TextureFactory {
     if (this.instance) return this.instance;
 
     const groundSet = this.buildGroundSet();
+    const foundryGroundSet = this.buildFoundryGroundSet();
+    const asylumGroundSet = this.buildAsylumGroundSet();
+    const asylumTileSet = this.buildAsylumTileSet();
+    const asylumWallSet = this.buildAsylumWallSet();
+    const catacombGroundSet = this.buildCatacombGroundSet();
+    const catacombStoneSet = this.buildCatacombStoneSet();
+    const cobblePathSet = this.buildCobblePathSet();
+    const roadAsphaltSet = this.buildRoadAsphaltSet();
     const brickSet = this.buildBrickSet();
     const metalSet = this.buildCorrugatedMetalSet();
     const woodSet = this.buildWoodPlankSet();
@@ -163,6 +179,14 @@ export class TextureFactory {
     this.instance = {
       ground: groundSet.map,
       groundSet,
+      foundryGroundSet,
+      asylumGroundSet,
+      asylumTileSet,
+      asylumWallSet,
+      catacombGroundSet,
+      catacombStoneSet,
+      cobblePathSet,
+      roadAsphaltSet,
       brickWall: brickSet.map,
       brickSet,
       corrugatedMetal: metalSet.map,
@@ -217,6 +241,398 @@ export class TextureFactory {
       map: makeTexture(canvas, 22, 22, true),
       normalMap: buildNormalFromCanvas(canvas, 2.8, 22, 22),
       roughnessMap: buildRoughnessFromCanvas(canvas, 0.3, 0.96, false, 22, 22),
+    };
+  }
+
+  /**
+   * MAP 1 — BLACKFORGE FOUNDRY: Dark industrial cinder/slag yard with crushed iron dust & glossy oil slicks
+   */
+  private static buildFoundryGroundSet(): PBRTextureSet {
+    const [canvas, ctx] = createCanvas(512);
+    ctx.fillStyle = '#1b1d20';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Oil slicks & rusted slag patches
+    for (let i = 0; i < 360; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const r = 10 + Math.random() * 34;
+      const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+      const roll = Math.random();
+      if (roll < 0.45) {
+        g.addColorStop(0, 'rgba(9, 11, 14, 0.78)');
+      } else if (roll < 0.78) {
+        g.addColorStop(0, 'rgba(72, 42, 28, 0.42)');
+      } else {
+        g.addColorStop(0, 'rgba(46, 50, 56, 0.45)');
+      }
+      g.addColorStop(1, 'rgba(24, 26, 30, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crushed coal & cinder grit
+    for (let i = 0; i < 5200; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const v = 22 + Math.floor(Math.random() * 44);
+      const rust = Math.random() > 0.84;
+      ctx.fillStyle = rust ? `rgba(${v + 28}, ${v + 8}, ${v - 2}, 0.62)` : `rgba(${v}, ${v + 2}, ${v + 5}, 0.58)`;
+      ctx.fillRect(x, y, 2 + (i % 2), 2);
+    }
+
+    return {
+      map: makeTexture(canvas, 20, 20, true),
+      normalMap: buildNormalFromCanvas(canvas, 3.0, 20, 20),
+      roughnessMap: buildRoughnessFromCanvas(canvas, 0.25, 0.94, false, 20, 20),
+    };
+  }
+
+  /**
+   * MAP 2 — CRIMSON ASYLUM: Overgrown cracked institutional concrete courtyard flagstones & dead lawn seams
+   */
+  private static buildAsylumGroundSet(): PBRTextureSet {
+    const [canvas, ctx] = createCanvas(512);
+    ctx.fillStyle = '#332f32';
+    ctx.fillRect(0, 0, 512, 512);
+
+    const slabs = 4;
+    const step = 512 / slabs;
+    for (let r = 0; r < slabs; r++) {
+      for (let c = 0; c < slabs; c++) {
+        const tone = 56 + Math.floor(Math.random() * 20);
+        ctx.fillStyle = `rgb(${tone + 6}, ${tone + 1}, ${tone + 3})`;
+        ctx.fillRect(c * step + 4, r * step + 4, step - 8, step - 8);
+      }
+    }
+
+    // Damp grime, moss seams, and subtle dried crimson courtyard stains
+    for (let i = 0; i < 260; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const r = 8 + Math.random() * 28;
+      const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+      const roll = Math.random();
+      if (roll < 0.55) {
+        g.addColorStop(0, 'rgba(20, 18, 22, 0.52)');
+      } else if (roll < 0.85) {
+        g.addColorStop(0, 'rgba(42, 48, 34, 0.45)');
+      } else {
+        g.addColorStop(0, 'rgba(92, 20, 26, 0.34)');
+      }
+      g.addColorStop(1, 'rgba(30, 28, 32, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Dark flagstone joints + cracks
+    ctx.strokeStyle = 'rgba(14, 12, 15, 0.85)';
+    ctx.lineWidth = 4;
+    for (let i = 0; i <= slabs; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * step, 0);
+      ctx.lineTo(i * step, 512);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i * step);
+      ctx.lineTo(512, i * step);
+      ctx.stroke();
+    }
+
+    // Dead weed tufts sprouting from paving cracks
+    for (let i = 0; i < 1600; i++) {
+      const onVert = i % 2 === 0;
+      const seam = Math.floor(Math.random() * slabs) * step;
+      const x = onVert ? seam + (Math.random() - 0.5) * 18 : Math.random() * 512;
+      const y = onVert ? Math.random() * 512 : seam + (Math.random() - 0.5) * 18;
+      ctx.fillStyle = 'rgba(54, 46, 38, 0.55)';
+      ctx.fillRect(x, y, 2, 3);
+    }
+
+    return {
+      map: makeTexture(canvas, 18, 18, true),
+      normalMap: buildNormalFromCanvas(canvas, 3.2, 18, 18),
+      roughnessMap: buildRoughnessFromCanvas(canvas, 0.34, 0.94, false, 18, 18),
+    };
+  }
+
+  /**
+   * MAP 2 — CRIMSON ASYLUM INTERIOR FLOOR: Grimy checkered pale/mint-teal hospital ward ceramic tiles
+   */
+  private static buildAsylumTileSet(): PBRTextureSet {
+    const [canvas, ctx] = createCanvas(256);
+    const tiles = 8;
+    const tSize = 256 / tiles;
+    for (let r = 0; r < tiles; r++) {
+      for (let c = 0; c < tiles; c++) {
+        const light = (r + c) % 2 === 0;
+        const jitter = Math.floor(Math.random() * 14) - 7;
+        ctx.fillStyle = light
+          ? `rgb(${156 + jitter}, ${152 + jitter}, ${146 + jitter})`
+          : `rgb(${84 + jitter}, ${106 + jitter}, ${104 + jitter})`;
+        ctx.fillRect(c * tSize, r * tSize, tSize, tSize);
+
+        // Grout lines
+        ctx.strokeStyle = 'rgba(20, 22, 24, 0.72)';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(c * tSize + 0.5, r * tSize + 0.5, tSize - 1, tSize - 1);
+      }
+    }
+
+    // Scuff grime & faint dried hospital blood streaks
+    for (let i = 0; i < 42; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const rad = 6 + Math.random() * 22;
+      const g = ctx.createRadialGradient(x, y, 1, x, y, rad);
+      const bloody = Math.random() > 0.72;
+      g.addColorStop(0, bloody ? 'rgba(98, 16, 20, 0.48)' : 'rgba(24, 26, 24, 0.42)');
+      g.addColorStop(1, 'rgba(24, 24, 24, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Cracked tiles
+    ctx.strokeStyle = 'rgba(18, 16, 18, 0.75)';
+    ctx.lineWidth = 1.2;
+    for (let k = 0; k < 6; k++) {
+      ctx.beginPath();
+      let x = Math.random() * 256;
+      let y = Math.random() * 256;
+      ctx.moveTo(x, y);
+      for (let s = 0; s < 4; s++) {
+        x += (Math.random() - 0.5) * 28;
+        y += (Math.random() - 0.5) * 28;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    return {
+      map: makeTexture(canvas, 6, 6, true),
+      normalMap: buildNormalFromCanvas(canvas, 2.2, 6, 6),
+      roughnessMap: buildRoughnessFromCanvas(canvas, 0.26, 0.78, false, 6, 6),
+    };
+  }
+
+  /**
+   * MAP 2 — CRIMSON ASYLUM WALLS: Peeling pale institutional plaster + faded teal wainscoting + grime/blood streaks
+   */
+  private static buildAsylumWallSet(): PBRTextureSet {
+    const [canvas, ctx] = createCanvas(256);
+    // Upper peeling off-white institutional plaster
+    ctx.fillStyle = '#9b958f';
+    ctx.fillRect(0, 0, 256, 152);
+
+    // Lower institutional faded teal-green hospital wainscoting
+    ctx.fillStyle = '#48605f';
+    ctx.fillRect(0, 152, 256, 104);
+
+    // Dark wooden/metal chair rail molding separating upper & lower halves
+    ctx.fillStyle = '#24292b';
+    ctx.fillRect(0, 146, 256, 9);
+
+    // Peeling plaster patches revealing dark concrete underneath
+    for (let i = 0; i < 65; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const w = 6 + Math.random() * 26;
+      const h = 4 + Math.random() * 22;
+      ctx.fillStyle = Math.random() > 0.35 ? 'rgba(44, 42, 46, 0.42)' : 'rgba(130, 126, 118, 0.32)';
+      ctx.fillRect(x, y, w, h);
+    }
+
+    // Water seepage & vertical rust/crimson streaks
+    for (let i = 0; i < 34; i++) {
+      const x = Math.random() * 256;
+      const bloody = Math.random() > 0.78;
+      ctx.fillStyle = bloody ? 'rgba(104, 18, 22, 0.42)' : 'rgba(22, 24, 22, 0.34)';
+      ctx.fillRect(x, Math.random() * 80, 2 + Math.random() * 6, 80 + Math.random() * 176);
+    }
+
+    return {
+      map: makeTexture(canvas, 2, 1, true),
+      normalMap: buildNormalFromCanvas(canvas, 3.0, 2, 1),
+      roughnessMap: buildRoughnessFromCanvas(canvas, 0.48, 0.94, true, 2, 1),
+    };
+  }
+
+  /**
+   * MAP 3 — WHISPERING CATACOMBS: Deep mossy graveyard loam, lush dark emerald moss & dead autumn forest leaves
+   */
+  private static buildCatacombGroundSet(): PBRTextureSet {
+    const [canvas, ctx] = createCanvas(512);
+    ctx.fillStyle = '#152019';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Thick emerald moss mats & dark peat soil depressions
+    for (let i = 0; i < 520; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const r = 10 + Math.random() * 38;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      const roll = Math.random();
+      if (roll < 0.45) {
+        g.addColorStop(0, 'rgba(32, 66, 44, 0.56)');
+      } else if (roll < 0.78) {
+        g.addColorStop(0, 'rgba(12, 19, 16, 0.74)');
+      } else {
+        g.addColorStop(0, 'rgba(54, 48, 30, 0.42)');
+      }
+      g.addColorStop(1, 'rgba(18, 26, 20, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Scattered dead leaves, lichen flecks & mossy blades
+    for (let i = 0; i < 4800; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const roll = Math.random();
+      if (roll < 0.5) {
+        ctx.fillStyle = 'rgba(42, 82, 54, 0.52)';
+      } else if (roll < 0.8) {
+        ctx.fillStyle = 'rgba(84, 62, 34, 0.48)';
+      } else {
+        ctx.fillStyle = 'rgba(110, 128, 114, 0.36)';
+      }
+      ctx.fillRect(x, y, 3, 2);
+    }
+
+    return {
+      map: makeTexture(canvas, 20, 20, true),
+      normalMap: buildNormalFromCanvas(canvas, 3.0, 20, 20),
+      roughnessMap: buildRoughnessFromCanvas(canvas, 0.36, 0.97, false, 20, 20),
+    };
+  }
+
+  /**
+   * MAP 3 — WHISPERING CATACOMBS WALLS: Weathered medieval mossy gothic ashlar limestone masonry
+   */
+  private static buildCatacombStoneSet(): PBRTextureSet {
+    const [canvas, ctx] = createCanvas(256);
+    ctx.fillStyle = '#121a16';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const rows = 6;
+    const rowH = 256 / rows;
+    for (let r = 0; r < rows; r++) {
+      let x = -((r * 37) % 48);
+      while (x < 256) {
+        const w = 44 + ((r * 19 + Math.floor(x)) % 36);
+        const shade = 58 + Math.floor(Math.random() * 34);
+        ctx.fillStyle = `rgb(${shade - 4}, ${shade + 4}, ${shade})`;
+        ctx.fillRect(x + 3, r * rowH + 3, w - 6, rowH - 6);
+
+        // Chiseled stone bevel highlight & grime
+        ctx.fillStyle = 'rgba(160, 178, 168, 0.14)';
+        ctx.fillRect(x + 3, r * rowH + 3, w - 6, 4);
+        ctx.fillStyle = 'rgba(12, 18, 15, 0.36)';
+        ctx.fillRect(x + 3, r * rowH + rowH - 9, w - 6, 6);
+        x += w;
+      }
+    }
+
+    // Thick creeping graveyard moss patches
+    for (let i = 0; i < 75; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const rad = 6 + Math.random() * 20;
+      const g = ctx.createRadialGradient(x, y, 1, x, y, rad);
+      g.addColorStop(0, 'rgba(36, 86, 52, 0.62)');
+      g.addColorStop(1, 'rgba(24, 52, 34, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    return {
+      map: makeTexture(canvas, 2, 1.4, true),
+      normalMap: buildNormalFromCanvas(canvas, 4.4, 2, 1.4),
+      roughnessMap: buildRoughnessFromCanvas(canvas, 0.56, 0.96, true, 2, 1.4),
+    };
+  }
+
+  /**
+   * MAP 3 — ANCIENT CEMETERY COBBLESTONE PATH
+   */
+  private static buildCobblePathSet(): PBRTextureSet {
+    const [canvas, ctx] = createCanvas(256);
+    ctx.fillStyle = '#18241c';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const rows = 8;
+    const cols = 6;
+    const rh = 256 / rows;
+    const cw = 256 / cols;
+    for (let r = 0; r < rows; r++) {
+      const off = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const cx = c * cw + off + cw * 0.5;
+        const cy = r * rh + rh * 0.5;
+        const tone = 68 + Math.floor(Math.random() * 34);
+        ctx.fillStyle = `rgb(${tone - 2}, ${tone + 4}, ${tone + 2})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, cw * 0.4, rh * 0.38, (Math.random() - 0.5) * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    return {
+      map: makeTexture(canvas, 2, 6, true),
+      normalMap: buildNormalFromCanvas(canvas, 3.8, 2, 6),
+      roughnessMap: buildRoughnessFromCanvas(canvas, 0.42, 0.92, false, 2, 6),
+    };
+  }
+
+  /**
+   * MAP 1 — INDUSTRIAL FACTORY ASPHALT / CONCRETE ROAD WITH WORN YELLOW HAZARD STRIPES
+   */
+  private static buildRoadAsphaltSet(): PBRTextureSet {
+    const [canvas, ctx] = createCanvas(256);
+    ctx.fillStyle = '#24282e';
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Asphalt grain
+    for (let i = 0; i < 3200; i++) {
+      const v = 28 + Math.floor(Math.random() * 26);
+      ctx.fillStyle = `rgba(${v}, ${v + 2}, ${v + 4}, 0.5)`;
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    }
+
+    // Worn yellow hazard edge lines along left/right edges
+    ctx.fillStyle = 'rgba(186, 142, 42, 0.58)';
+    ctx.fillRect(10, 0, 9, 256);
+    ctx.fillRect(237, 0, 9, 256);
+
+    // Dashed faded center line
+    ctx.fillStyle = 'rgba(168, 152, 108, 0.34)';
+    ctx.fillRect(125, 18, 6, 86);
+    ctx.fillRect(125, 146, 6, 86);
+
+    // Grime blotches weathering the lines
+    for (let i = 0; i < 30; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      ctx.fillStyle = 'rgba(16, 18, 20, 0.46)';
+      ctx.beginPath();
+      ctx.arc(x, y, 8 + Math.random() * 22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    return {
+      map: makeTexture(canvas, 1, 5, true),
+      normalMap: buildNormalFromCanvas(canvas, 2.4, 1, 5),
+      roughnessMap: buildRoughnessFromCanvas(canvas, 0.34, 0.9, false, 1, 5),
     };
   }
 
