@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 const isWin = process.platform === 'win32';
 const npmCmd = isWin ? 'npm.cmd' : 'npm';
 
-console.log('[DBD Dev] Starting Authoritative Multiplayer Server (:3001) + Vite Client (:5174)...');
+console.log('[Ashes Before Dawn] Starting Authoritative Multiplayer Server (:3001) + Vite Client (:5174)...');
 
 const children = [
   spawn(npmCmd, ['run', 'server:watch'], { stdio: 'inherit', shell: isWin }),

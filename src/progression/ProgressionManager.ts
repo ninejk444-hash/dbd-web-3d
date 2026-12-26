@@ -35,7 +35,7 @@ export const SURVIVOR_OUTFITS: ReadonlyArray<SurvivorOutfitDef> = [
     colorHex: 0x3b5370,
     cssColor: '#3b5370',
     shardCost: 0,
-    descTh: 'ชุดเริ่มต้นผู้รอดชีวิตแห่ง MacMillan Foundry',
+    descTh: 'ชุดเริ่มต้นผู้รอดชีวิตแห่ง Blackforge Foundry',
   },
   {
     id: 'crimson_leather',
@@ -71,12 +71,12 @@ export const SURVIVOR_OUTFITS: ReadonlyArray<SurvivorOutfitDef> = [
     colorHex: 0xb88022,
     cssColor: '#b88022',
     shardCost: 350,
-    descTh: 'ยูนิฟอร์มคนงานโรงหลอมเหล็ก MacMillan สีเหลืองอำพัน',
+    descTh: 'ยูนิฟอร์มคนงานโรงหลอมเหล็ก Blackforge สีเหลืองอำพัน',
   },
   {
     id: 'entity_void',
-    nameTh: 'เสื้อคลุมม่วงแห่ง Entity',
-    nameEn: 'Entity Void',
+    nameTh: 'เสื้อคลุมม่วงแห่งสุริยคราส',
+    nameEn: 'Eclipse Void',
     colorHex: 0x592678,
     cssColor: '#592678',
     shardCost: 600,
@@ -122,7 +122,7 @@ export const SCORE_CATEGORY_META: Record<
   brutality: { nameEn: 'Brutality', nameTh: 'ความโหดเหี้ยม', icon: '🔪', role: 'killer' },
   deviousness: { nameEn: 'Deviousness', nameTh: 'เล่ห์เหลี่ยมพลัง', icon: '🪤', role: 'killer' },
   hunter: { nameEn: 'Hunter', nameTh: 'นักล่าแกะรอย', icon: '👁️', role: 'killer' },
-  sacrifice: { nameEn: 'Sacrifice', nameTh: 'สังเวยแด่ Entity', icon: '🪝', role: 'killer' },
+  sacrifice: { nameEn: 'Sacrifice', nameTh: 'สังเวยแด่ Eclipse', icon: '🪝', role: 'killer' },
 };
 
 export const CATEGORY_BP_CAP = 10000;
@@ -137,7 +137,7 @@ export interface ScoreFeedEvent {
 
 export interface GradeInfo {
   index: number; // 0..19
-  tierName: 'Ash' | 'Bronze' | 'Silver' | 'Gold' | 'Iridescent';
+  tierName: 'Ash' | 'Bronze' | 'Silver' | 'Gold' | 'Crimson';
   roman: 'IV' | 'III' | 'II' | 'I';
   label: string;
   colorHex: string;
@@ -224,7 +224,7 @@ const GRADE_TIERS: Array<{ name: GradeInfo['tierName']; colorHex: string; pipsPe
   { name: 'Bronze', colorHex: '#d08b5b', pipsPerRank: 4 },
   { name: 'Silver', colorHex: '#d8e3f2', pipsPerRank: 4 },
   { name: 'Gold', colorHex: '#f5c754', pipsPerRank: 5 },
-  { name: 'Iridescent', colorHex: '#ff527a', pipsPerRank: 5 },
+  { name: 'Crimson', colorHex: '#ff527a', pipsPerRank: 5 },
 ];
 const ROMANS: Array<GradeInfo['roman']> = ['IV', 'III', 'II', 'I'];
 
@@ -238,9 +238,9 @@ export function computeGradeInfo(totalPips: number): GradeInfo {
       if (idx === 19) {
         return {
           index: 19,
-          tierName: 'Iridescent',
+          tierName: 'Crimson',
           roman: 'I',
-          label: 'Iridescent I',
+          label: 'Crimson I',
           colorHex: tier.colorHex,
           pipsInGrade: Math.min(tier.pipsPerRank, remaining),
           pipsRequired: tier.pipsPerRank,
@@ -315,7 +315,7 @@ export function generateBloodwebGraph(
     kind: 'hub',
     icon: role === 'survivor' ? '🏃' : '🔪',
     title: `Level ${level}`,
-    subtitle: role === 'survivor' ? 'Survivor Bloodweb' : 'Killer Bloodweb',
+    subtitle: role === 'survivor' ? 'Survivor Ashweb' : 'Killer Ashweb',
     cost: 0,
     state: 'purchased',
     neighbors: [],
@@ -358,16 +358,16 @@ export function generateBloodwebGraph(
     }
 
     const offerings = [
-      { icon: '🩸', title: 'Bloody Party Streamers', pct: 35, cost: 3500 },
-      { icon: '🕯️', title: 'Escape Cake / Survivor Pudding', pct: 25, cost: 2750 },
-      { icon: '🔥', title: 'Sealed Envelope (+15% BP)', pct: 15, cost: 2000 },
+      { icon: '🩸', title: 'Crimson Lantern (+35% AP)', pct: 35, cost: 3500 },
+      { icon: '🕯️', title: 'Forge Talisman (+25% AP)', pct: 25, cost: 2750 },
+      { icon: '🔥', title: 'Ashen Seal (+15% AP)', pct: 15, cost: 2000 },
     ];
     const off = offerings[(slotIndex + level + ring) % offerings.length];
     return {
       kind: 'offering',
       icon: off.icon,
       title: off.title,
-      subtitle: `โบนัส Bloodpoints +${off.pct}% ใน Trial รอบถัดไป (สะสมได้)`,
+      subtitle: `โบนัส Ash Points +${off.pct}% ใน Trial รอบถัดไป (สะสมได้)`,
       cost: off.cost,
       bpBonusPct: off.pct,
     };
@@ -569,7 +569,7 @@ export class ProgressionManager {
     if (this.profile.iridescentShards < def.shardCost) {
       return {
         ok: false,
-        message: `Iridescent Shards ไม่พอ (ต้องการ ${def.shardCost.toLocaleString()} Shards)`,
+        message: `Soul Shards ไม่พอ (ต้องการ ${def.shardCost.toLocaleString()} Shards)`,
         purchased: false,
       };
     }
@@ -587,14 +587,14 @@ export class ProgressionManager {
 
   exchangeShardsForBp(shardsCost = 250, bpAmount = 15000): { ok: boolean; message: string } {
     if (this.profile.iridescentShards < shardsCost) {
-      return { ok: false, message: `Iridescent Shards ไม่พอ (ต้องการ ${shardsCost.toLocaleString()} Shards)` };
+      return { ok: false, message: `Soul Shards ไม่พอ (ต้องการ ${shardsCost.toLocaleString()} Shards)` };
     }
     this.profile.iridescentShards -= shardsCost;
     this.profile.bloodpoints += bpAmount;
     this.emit();
     return {
       ok: true,
-      message: `แลก ${shardsCost.toLocaleString()} Shards เป็น +${bpAmount.toLocaleString()} BP สำเร็จ!`,
+      message: `แลก ${shardsCost.toLocaleString()} Shards เป็น +${bpAmount.toLocaleString()} AP สำเร็จ!`,
     };
   }
 
@@ -606,7 +606,7 @@ export class ProgressionManager {
       return { ok: false, message: 'Perk ทั้งหมดของคุณอัปเกรดเต็มระดับ Tier III ครบทุกชิ้นแล้ว!' };
     }
     if (this.profile.iridescentShards < shardsCost) {
-      return { ok: false, message: `Iridescent Shards ไม่พอ (ต้องการ ${shardsCost.toLocaleString()} Shards)` };
+      return { ok: false, message: `Soul Shards ไม่พอ (ต้องการ ${shardsCost.toLocaleString()} Shards)` };
     }
     const picked = candidates[Math.floor(Math.random() * candidates.length)];
     const nextTier = Math.min(3, (this.profile.perkTiers[picked.id] ?? 1) + 1) as PerkTier;
@@ -616,7 +616,7 @@ export class ProgressionManager {
     this.emit();
     return {
       ok: true,
-      message: `Shrine of Secrets: อัปเกรด ${picked.nameEn} เป็น Tier ${roman} สำเร็จ! (-${shardsCost} Shards)`,
+      message: `Ember Exchange: อัปเกรด ${picked.nameEn} เป็น Tier ${roman} สำเร็จ! (-${shardsCost} Shards)`,
     };
   }
 
@@ -686,7 +686,7 @@ export class ProgressionManager {
     if (this.profile.bloodpoints < node.cost) {
       return {
         ok: false,
-        message: `Bloodpoints ไม่เพียงพอ (ต้องการ ${node.cost.toLocaleString()} BP)`,
+        message: `Ash Points ไม่เพียงพอ (ต้องการ ${node.cost.toLocaleString()} AP)`,
         entityConsumed: 0,
         leveledUp: false,
       };
@@ -708,7 +708,7 @@ export class ProgressionManager {
       rewardText = `ได้รับ ${ITEM_BY_ID[node.itemId].nameTh} +1 (คลัง: ${this.profile.itemInventory[node.itemId]})`;
     } else if (node.kind === 'offering' && node.bpBonusPct) {
       this.profile.nextTrialBpBonusPct = Math.min(200, this.profile.nextTrialBpBonusPct + node.bpBonusPct);
-      rewardText = `สะสมโบนัส BP รอบถัดไป +${node.bpBonusPct}% (รวม +${this.profile.nextTrialBpBonusPct}%)`;
+      rewardText = `สะสมโบนัส AP รอบถัดไป +${node.bpBonusPct}% (รวม +${this.profile.nextTrialBpBonusPct}%)`;
     }
 
     // Authentic The Entity Awakening mechanic (awakens after 2 purchases on Level >= 2!)
@@ -743,7 +743,7 @@ export class ProgressionManager {
         this.profile.bloodweb.killer = generateBloodwebGraph('killer', this.profile.killerLevel, this.profile.perkTiers);
       }
       this.profile.iridescentShards += 150;
-      rewardText += ` • เลื่อนระดับ Bloodweb Lv.${role === 'survivor' ? this.profile.survivorLevel : this.profile.killerLevel} (+150 Shards!)`;
+      rewardText += ` • เลื่อนระดับ Ashweb Lv.${role === 'survivor' ? this.profile.survivorLevel : this.profile.killerLevel} (+150 Shards!)`;
     }
 
     this.emit();
@@ -902,11 +902,11 @@ export class ProgressionManager {
     try {
       const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
       if (typeof parsed.bloodpoints !== 'number' || !parsed.perkTiers) {
-        return { ok: false, message: 'ไฟล์เซฟไม่ถูกต้อง (รูปแบบข้อมูลไม่ตรงกับ DBD Web 3D)' };
+        return { ok: false, message: 'ไฟล์เซฟไม่ถูกต้อง (รูปแบบข้อมูลไม่ตรงกับ Ashes Before Dawn)' };
       }
       this.profile = this.hydrate(parsed);
       this.emit();
-      return { ok: true, message: `นำเข้าข้อมูลเซฟสำเร็จ! (${this.profile.bloodpoints.toLocaleString()} BP)` };
+      return { ok: true, message: `นำเข้าข้อมูลเซฟสำเร็จ! (${this.profile.bloodpoints.toLocaleString()} AP)` };
     } catch {
       return { ok: false, message: 'ไม่สามารถอ่าน JSON ของไฟล์เซฟได้' };
     }
@@ -974,16 +974,43 @@ export class ProgressionManager {
           : 'default_navy',
       matchHistory: Array.isArray(raw.matchHistory) ? raw.matchHistory.slice(0, 12) : [],
       bloodweb: {
-        survivor:
+        survivor: this.refreshBloodwebLabels(
           raw.bloodweb?.survivor?.nodes?.length
             ? raw.bloodweb.survivor
             : generateBloodwebGraph('survivor', survLevel, perkTiers),
-        killer:
+          'survivor',
+        ),
+        killer: this.refreshBloodwebLabels(
           raw.bloodweb?.killer?.nodes?.length
             ? raw.bloodweb.killer
             : generateBloodwebGraph('killer', killLevel, perkTiers),
+          'killer',
+        ),
       },
     };
+  }
+
+  private refreshBloodwebLabels(graph: BloodwebGraph, role: GameRole): BloodwebGraph {
+    for (const node of graph.nodes) {
+      if (node.kind === 'hub') {
+        node.subtitle = role === 'survivor' ? 'Survivor Ashweb' : 'Killer Ashweb';
+      } else if (node.kind === 'perk' && node.perkId && ALL_PERKS_MAP[node.perkId]) {
+        const pDef = ALL_PERKS_MAP[node.perkId];
+        const tierRoman = node.targetTier === 3 ? 'III' : 'II';
+        node.title = `${pDef.nameEn} (Tier ${tierRoman})`;
+        node.subtitle = `อัปเกรดความแรง Perk ${pDef.nameTh} เป็นระดับ ${tierRoman}`;
+      } else if (node.kind === 'offering') {
+        const pct = node.bpBonusPct ?? 15;
+        node.title =
+          pct >= 35
+            ? `Crimson Lantern (+${pct}% AP)`
+            : pct >= 25
+              ? `Forge Talisman (+${pct}% AP)`
+              : `Ashen Seal (+${pct}% AP)`;
+        node.subtitle = `โบนัส Ash Points +${pct}% ใน Trial รอบถัดไป (สะสมได้)`;
+      }
+    }
+    return graph;
   }
 
   private load(): PlayerProfile {

@@ -131,11 +131,11 @@ export class BloodwebUI {
     this.cardEl.innerHTML = `
       <div class="studio-header">
         <div>
-          <div class="studio-kicker">THE BLOODWEB // SHRINE, OUTFITS &amp; PROGRESSION</div>
-          <h2 class="studio-title">ใยเลือดพัฒนาตัวละคร (THE BLOODWEB) • ร้าน Shards &amp; โปรไฟล์</h2>
+          <div class="studio-kicker">THE ASHWEB // EMBER EXCHANGE, OUTFITS &amp; PROGRESSION</div>
+          <h2 class="studio-title">ใยเถ้าอัคคี (THE ASHWEB) • ร้าน Shards &amp; โปรไฟล์</h2>
         </div>
         <div class="bw-header-currencies">
-          <div class="currency-chip bp">${DBD_MENU_ICONS.bloodpoint}<strong>${prof.bloodpoints.toLocaleString()}</strong> <small>BP</small></div>
+          <div class="currency-chip bp">${DBD_MENU_ICONS.bloodpoint}<strong>${prof.bloodpoints.toLocaleString()}</strong> <small>AP</small></div>
           <div class="currency-chip">${DBD_MENU_ICONS.shard}<strong>${prof.iridescentShards.toLocaleString()}</strong></div>
           <button id="bw-close-btn" class="studio-icon-btn">✕</button>
         </div>
@@ -229,10 +229,10 @@ export class BloodwebUI {
       graph.nodes[0];
 
     const stateLabel: Record<BloodwebNode['state'], string> = {
-      available: 'พร้อมปลดล็อก (คลิกเพื่อสังเวย Bloodpoints)',
-      locked: 'ปิดผนึกอยู่ — ต้องปลดล็อกเส้นเลือดที่เชื่อมต่อก่อน',
+      available: 'พร้อมปลดล็อก (คลิกเพื่อใช้ Ash Points)',
+      locked: 'ปิดผนึกอยู่ — ต้องปลดล็อกเส้นเชื่อมก่อน',
       purchased: 'ครอบครองแล้ว ✓',
-      consumed: 'ถูก The Entity กลืนกินไปแล้ว',
+      consumed: 'ถูก The Eclipse กลืนกินไปแล้ว',
     };
 
     const rolePerks = role === 'survivor' ? SURVIVOR_PERKS : KILLER_PERKS;
@@ -248,9 +248,9 @@ export class BloodwebUI {
       <div class="bw-main-grid">
         <div class="bw-canvas-wrap">
           <div class="bw-canvas-meta">
-            <span><strong>BLOODWEB LEVEL ${graph.level}</strong> // ${role === 'survivor' ? 'SURVIVOR' : 'KILLER'}</span>
+            <span><strong>ASHWEB LEVEL ${graph.level}</strong> // ${role === 'survivor' ? 'SURVIVOR' : 'KILLER'}</span>
             <span class="bw-entity-pill ${graph.entityAwakened ? 'awake' : ''}">
-              ${graph.entityAwakened ? 'THE ENTITY AWAKENED — กำลังกลืนกินโหนดรอบนอก' : graph.level >= 2 ? 'THE ENTITY IS WATCHING...' : 'LV.1 — THE ENTITY ยังหลับใหลอยู่'}
+              ${graph.entityAwakened ? 'THE ECLIPSE AWAKENED — กำลังกลืนกินโหนดรอบนอก' : graph.level >= 2 ? 'THE ECLIPSE IS WATCHING...' : 'LV.1 — THE ECLIPSE ยังหลับใหลอยู่'}
             </span>
           </div>
           <svg viewBox="0 0 640 520" class="bw-svg">
@@ -276,8 +276,8 @@ export class BloodwebUI {
           </div>
 
           <div class="bw-bonus-box">
-            <div>โบนัส Bloodpoints รอบถัดไป: <strong>+${prof.nextTrialBpBonusPct}%</strong></div>
-            <small>ได้จากการปลดล็อกโหนด Offering ทรงหกเหลี่ยมใน Bloodweb (ทำงานอัตโนมัติใน Trial ถัดไป)</small>
+            <div>โบนัส Ash Points รอบถัดไป: <strong>+${prof.nextTrialBpBonusPct}%</strong></div>
+            <small>ได้จากการปลดล็อกโหนด Offering ทรงหกเหลี่ยมใน Ashweb (ทำงานอัตโนมัติใน Trial ถัดไป)</small>
           </div>
 
           <div class="bw-perks-box">
@@ -317,17 +317,17 @@ export class BloodwebUI {
     return `
       <div class="shop-layout">
         <div class="shop-section">
-          <div class="bw-insp-kicker">SHRINE OF SECRETS // แลกเปลี่ยน IRIDESCENT SHARDS</div>
+          <div class="bw-insp-kicker">EMBER EXCHANGE // แลกเปลี่ยน SOUL SHARDS</div>
           <div class="shop-shrine-grid">
             <div class="shop-shrine-card">
-              <div class="shop-shrine-title">${DBD_MENU_ICONS.bloodpoint} <strong>Bloodpoints Bundle (+15,000 BP)</strong></div>
-              <p>นำ Iridescent Shards มาแลกเป็น Bloodpoints เพื่ออัปเกรด Bloodweb ได้ทันที</p>
+              <div class="shop-shrine-title">${DBD_MENU_ICONS.bloodpoint} <strong>Ash Points Bundle (+15,000 AP)</strong></div>
+              <p>นำ Soul Shards มาแลกเป็น Ash Points เพื่ออัปเกรด Ashweb ได้ทันที</p>
               <button id="btn-shop-buy-bp" class="mini-btn primary" ${prof.iridescentShards < 250 ? 'disabled' : ''}>
-                แลก 250 Shards → +15,000 BP
+                แลก 250 Shards → +15,000 AP
               </button>
             </div>
             <div class="shop-shrine-card">
-              <div class="shop-shrine-title">${DBD_MENU_ICONS.loadout} <strong>Shrine Perk Tier Upgrade (+1 Tier)</strong></div>
+              <div class="shop-shrine-title">${DBD_MENU_ICONS.loadout} <strong>Perk Tier Upgrade (+1 Tier)</strong></div>
               <p>อัปเกรด Perk สุ่มที่ยังไม่เต็ม Tier III ขึ้นอีก 1 ขั้นทันที (เหลือ ${upgradeablePerks} Perk ที่อัปได้)</p>
               <button id="btn-shop-buy-perk" class="mini-btn primary" ${prof.iridescentShards < 400 || upgradeablePerks === 0 ? 'disabled' : ''}>
                 ${upgradeablePerks === 0 ? '✓ Perk เต็ม Tier III ครบแล้ว' : 'แลก 400 Shards → อัปเกรด Perk'}
@@ -369,7 +369,7 @@ export class BloodwebUI {
                   <span class="hist-badge ${h.mode}">${h.mode === 'online' ? 'ONLINE' : 'BOTS'}</span>
                   <span class="hist-role">${h.role === 'survivor' ? 'SURVIVOR' : kDef.nameEn.toUpperCase()}</span>
                   <span class="hist-result">${h.outcomeTitleTh}</span>
-                  <span class="hist-meta">หนี ${h.escapedCount}/4 • +${h.totalBpEarned.toLocaleString()} BP • Pip ${pipStr} • MMR ${mmrStr}</span>
+                  <span class="hist-meta">หนี ${h.escapedCount}/4 • +${h.totalBpEarned.toLocaleString()} AP • Pip ${pipStr} • MMR ${mmrStr}</span>
                   <span class="hist-date">${dateStr}</span>
                 </div>
               `;
@@ -383,7 +383,7 @@ export class BloodwebUI {
             <span class="prof-grade-crest" style="border-color:${survGrade.colorHex};color:${survGrade.colorHex}">${renderGradeCrestSvg(survGrade)}<span>${survGrade.label}</span></span>
             <div>
               <h3>ฝั่งผู้รอดชีวิต (SURVIVOR)</h3>
-              <small>Bloodweb Lv.${prof.survivorLevel} • Pip ${survGrade.pipsInGrade}/${survGrade.pipsRequired}</small>
+              <small>Ashweb Lv.${prof.survivorLevel} • Pip ${survGrade.pipsInGrade}/${survGrade.pipsRequired}</small>
             </div>
           </div>
           <div class="prof-mmr-row">
@@ -398,7 +398,7 @@ export class BloodwebUI {
             <span class="prof-grade-crest" style="border-color:${killGrade.colorHex};color:${killGrade.colorHex}">${renderGradeCrestSvg(killGrade)}<span>${killGrade.label}</span></span>
             <div>
               <h3>ฝั่งฆาตกร (KILLER)</h3>
-              <small>Bloodweb Lv.${prof.killerLevel} • Pip ${killGrade.pipsInGrade}/${killGrade.pipsRequired}</small>
+              <small>Ashweb Lv.${prof.killerLevel} • Pip ${killGrade.pipsInGrade}/${killGrade.pipsRequired}</small>
             </div>
           </div>
           <div class="prof-mmr-row">
@@ -500,7 +500,7 @@ export class BloodwebUI {
         this.render();
         return;
       }
-      this.statusBanner = `${res.message}${res.entityConsumed > 0 ? ` — The Entity กลืนกินไป ${res.entityConsumed} โหนด!` : ''}`;
+      this.statusBanner = `${res.message}${res.entityConsumed > 0 ? ` — The Eclipse กลืนกินไป ${res.entityConsumed} โหนด!` : ''}`;
       if (res.leveledUp) {
         this.callbacks.onLevelUp();
       } else {
@@ -514,10 +514,10 @@ export class BloodwebUI {
     };
 
     const stateLabel: Record<BloodwebNode['state'], string> = {
-      available: 'พร้อมปลดล็อก (คลิกเพื่อสังเวย Bloodpoints)',
-      locked: 'ปิดผนึกอยู่ — ต้องปลดล็อกเส้นเลือดที่เชื่อมต่อก่อน',
+      available: 'พร้อมปลดล็อก (คลิกเพื่อใช้ Ash Points)',
+      locked: 'ปิดผนึกอยู่ — ต้องปลดล็อกเส้นเชื่อมก่อน',
       purchased: 'ครอบครองแล้ว ✓',
-      consumed: 'ถูก The Entity กลืนกินไปแล้ว',
+      consumed: 'ถูก The Eclipse กลืนกินไปแล้ว',
     };
 
     const refreshInspector = (nodeId: string) => {
@@ -562,7 +562,7 @@ export class BloodwebUI {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `dbd-web3d-save-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `ashes-before-dawn-save-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
       this.statusBanner = 'ดาวน์โหลดไฟล์เซฟ (.json) สำเร็จแล้ว';
@@ -615,13 +615,13 @@ export class BloodwebUI {
             <p class="bw-insp-desc">${inspected.subtitle}</p>
             ${
               inspected.cost > 0
-                ? `<div class="bw-insp-cost">ราคาสังเวย: <strong>▲ ${inspected.cost.toLocaleString()} BP</strong></div>`
+                ? `<div class="bw-insp-cost">ราคาปลดล็อก: <strong>▲ ${inspected.cost.toLocaleString()} AP</strong></div>`
                 : ''
             }
             ${
               inspected.state === 'available'
                 ? `<button id="bw-buy-inspected" data-buy-id="${inspected.id}" class="mini-btn primary bw-buy-btn" ${currentBp < inspected.cost ? 'disabled' : ''}>
-                     ▲ ปลดล็อกโหนดนี้ (${inspected.cost.toLocaleString()} BP)
+                     ▲ ปลดล็อกโหนดนี้ (${inspected.cost.toLocaleString()} AP)
                    </button>`
                 : ''
             }

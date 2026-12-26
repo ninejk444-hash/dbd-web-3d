@@ -59,7 +59,7 @@ export class ModelStudioUI {
           <div class="studio-label">1. เลือกฝั่งตัวละครที่กำลังพรีวิว</div>
           <div class="studio-role-tabs">
             <button id="studio-tab-survivor" class="studio-tab active">Survivor (1.72m)</button>
-            <button id="studio-tab-killer" class="studio-tab">Killer: Trapper (2.02m)</button>
+            <button id="studio-tab-killer" class="studio-tab">Killer: Ironjaw (2.02m)</button>
           </div>
         </div>
 
@@ -85,7 +85,7 @@ export class ModelStudioUI {
         </div>
 
         <div class="studio-section">
-          <div class="studio-label">4. ทดสอบท่าทาง DBD ทั้ง ${ALL_DBD_ANIM_STATES.length} ท่า (คลิกเพื่อดูสด)</div>
+          <div class="studio-label">4. ทดสอบท่าทางตัวละครทั้ง ${ALL_DBD_ANIM_STATES.length} ท่า (คลิกเพื่อดูสด)</div>
           <div id="studio-anim-grid" class="studio-anim-grid"></div>
         </div>
 
@@ -235,7 +235,7 @@ export class ModelStudioUI {
           : '<span class="clip-pill">ยังไม่พบคลิปท่าในไฟล์นี้ (กดเพิ่มไฟล์ท่า Mixamo แยกได้)</span>';
 
       this.clipsListEl.innerHTML = `
-        <div class="clips-sub">จับคู่ท่า DBD แล้ว (${info.report.mappedStates.length}/${ALL_DBD_ANIM_STATES.length}):</div>
+        <div class="clips-sub">จับคู่ท่าทางแล้ว (${info.report.mappedStates.length}/${ALL_DBD_ANIM_STATES.length}):</div>
         <div class="clips-wrap">${mappedHtml}</div>
       `;
     } else {

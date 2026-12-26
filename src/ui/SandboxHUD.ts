@@ -218,7 +218,7 @@ export class SandboxHUD {
       <div id="dbd-entity-vignette" class="dbd-entity-vignette"></div>
       <div id="dbd-blind-overlay" class="dbd-blind-overlay"></div>
 
-      <!-- AUTHENTIC DEAD BY DAYLIGHT VISUAL TERROR RADIUS (ANATOMICAL BEATING HEART ON SURVIVOR CHEST) -->
+      <!-- VISUAL TERROR RADIUS (ANATOMICAL BEATING HEART ON SURVIVOR CHEST) -->
       <div id="dbd-visual-heart" class="dbd-visual-heart hidden" aria-hidden="true">
         <div id="vh-lullaby" class="vh-lullaby-mist"></div>
         <div id="vh-ring" class="vh-ring"></div>
@@ -265,39 +265,39 @@ export class SandboxHUD {
         </div>
       </div>
 
-      <!-- AUTHENTIC HORROR DEAD BY DAYLIGHT CAMPFIRE MAIN MENU -->
+      <!-- ASHES BEFORE DAWN CAMPFIRE MAIN MENU -->
       <div id="dbd-overlay" class="dbd-overlay campfire-lobby">
         <div class="campfire-bg-wrap">
-          <img id="campfire-bg-img" class="campfire-bg-img" src="/images/lobby-campfire-horror.jpg" alt="Dead by Daylight Campfire Lobby" onerror="this.style.display='none'" />
+          <img id="campfire-bg-img" class="campfire-bg-img" src="/images/lobby-campfire-horror.jpg" alt="Ashes Before Dawn Campfire Lobby" onerror="this.style.display='none'" />
           <canvas id="campfire-anim-canvas" class="campfire-anim-canvas"></canvas>
           <div class="campfire-bg-scrim"></div>
         </div>
 
-        <!-- Top-Right Authentic DBD Currency & Grade Bar -->
+        <!-- Top-Right Currency & Grade Bar -->
         <div class="campfire-top-right">
-          <button id="btn-top-shards" class="currency-chip clickable" title="Iridescent Shards — คลิกเปิดร้าน Shards &amp; ชุดตัวละคร">
+          <button id="btn-top-shards" class="currency-chip clickable" title="Soul Shards — คลิกเปิดร้าน Shards &amp; ชุดตัวละคร">
             ${DBD_MENU_ICONS.shard}<span id="lobby-shards-val">250</span>
           </button>
-          <button id="btn-top-bp" class="currency-chip bp clickable" title="Bloodpoints — คลิกเปิด Bloodweb">
+          <button id="btn-top-bp" class="currency-chip bp clickable" title="Ash Points — คลิกเปิด Ashweb">
             ${DBD_MENU_ICONS.bloodpoint}<span id="lobby-bp-val">15,000</span>
           </button>
           <button id="btn-top-profile" class="profile-chip clickable" title="คลิกดู Grade, MMR และสำรองเซฟ">
             <div class="profile-meta">
               <div class="profile-name" id="lobby-grade-label">Ash IV • Ash IV</div>
-              <div class="profile-sub">THE ENTITY'S REALM // MACMILLAN</div>
+              <div class="profile-sub">THE ECLIPSE REALM // BLACKFORGE</div>
             </div>
             <div class="profile-badge" id="lobby-grade-badge"></div>
           </button>
         </div>
 
-        <!-- Left Vertical Authentic DBD Menu Stack -->
+        <!-- Left Vertical Main Menu Stack -->
         <div class="campfire-menu-column">
           <div class="campfire-brand">
             <div class="brand-title-row">
               <span class="brand-tally-mark">${DBD_MENU_ICONS.tally5}</span>
-              <div class="brand-kicker">DEAD BY DAYLIGHT</div>
+              <div class="brand-kicker">ASHES BEFORE DAWN</div>
             </div>
-            <div class="brand-sub">MACMILLAN FOUNDRY • ${counts.generators} GENS • ${counts.hooks} HOOKS • ${counts.pallets} PALLETS</div>
+            <div class="brand-sub">BLACKFORGE FOUNDRY • ${counts.generators} GENS • ${counts.hooks} HOOKS • ${counts.pallets} PALLETS</div>
           </div>
 
           <div id="dbd-resume-banner" class="resume-banner campfire-resume hidden">
@@ -361,8 +361,8 @@ export class SandboxHUD {
               <button id="btn-play-bots-killer" class="drawer-launch-btn killer">
                 <span class="dl-icon" id="killer-launch-icon">${getKillerIcon('trapper')}</span>
                 <span>
-                  <strong id="killer-launch-title">เล่นฝั่งฆาตกร (THE TRAPPER)</strong>
-                  <small id="killer-launch-sub">วางกับดักหมี (Bear Traps) ล่าเหยื่อ 4 คน สังเวยแด่ The Entity</small>
+                  <strong id="killer-launch-title">เล่นฝั่งฆาตกร (THE IRONJAW)</strong>
+                  <small id="killer-launch-sub">วางกับดักเหล็ก (Jaw Snares) ล่าเหยื่อ 4 คน สังเวยแด่ The Eclipse</small>
                 </span>
               </button>
             </div>
@@ -378,14 +378,14 @@ export class SandboxHUD {
             <span class="tile-tag red">ONLINE</span>
           </button>
 
-          <!-- Bloodweb -->
+          <!-- Ashweb -->
           <button id="btn-open-bloodweb" class="dbd-menu-tile bloodweb-tile">
             <span class="tile-emblem">${DBD_MENU_ICONS.bloodweb}</span>
             <span class="tile-text">
-              <strong>ใยเลือด (Bloodweb)</strong>
-              <small id="lobby-bloodweb-summary">ใช้ Bloodpoints อัปเกรด Perk Tier I→III &amp; ปลดล็อกไอเทม</small>
+              <strong>ใยเถ้าอัคคี (Ashweb)</strong>
+              <small id="lobby-bloodweb-summary">ใช้ Ash Points อัปเกรด Perk Tier I→III &amp; ปลดล็อกไอเทม</small>
             </span>
-            <span class="tile-tag red">BLOODWEB</span>
+            <span class="tile-tag red">ASHWEB</span>
           </button>
 
           <!-- Loadout -->
@@ -402,7 +402,7 @@ export class SandboxHUD {
             <span class="tile-emblem">${DBD_MENU_ICONS.tutorial}</span>
             <span class="tile-text">
               <strong>โหมดฝึกสอน (Tutorial)</strong>
-              <small id="lobby-tutorial-summary">เริ่มต้น • กลาง (Looping) • สูง (Killer) รับรางวัล BP</small>
+              <small id="lobby-tutorial-summary">เริ่มต้น • กลาง (Looping) • สูง (Killer) รับรางวัล AP</small>
             </span>
             <span class="tile-tag green">DRILLS</span>
           </button>
@@ -412,7 +412,7 @@ export class SandboxHUD {
             <span class="tile-emblem">${DBD_MENU_ICONS.sandbox}</span>
             <span class="tile-text">
               <strong>สำรวจแผนที่อิสระ (Sandbox)</strong>
-              <small>เดินสำรวจ MacMillan Foundry สลับ TPS/FPS และทดสอบ Pallet</small>
+              <small>เดินสำรวจ Blackforge Foundry สลับ TPS/FPS และทดสอบ Pallet</small>
             </span>
             <span class="tile-tag blue">FREE</span>
           </button>
@@ -432,7 +432,7 @@ export class SandboxHUD {
             <span class="tile-emblem">${DBD_MENU_ICONS.archives}</span>
             <span class="tile-text">
               <strong>คลังเอกสาร (The Archives)</strong>
-              <small>กติกา Endgame Collapse, Hatch, Anti-Camp และคู่มือ Killer</small>
+              <small>กติกา Dawn Collapse, Hatch, Anti-Camp และคู่มือ Killer</small>
             </span>
           </button>
 
@@ -450,7 +450,7 @@ export class SandboxHUD {
         <div class="campfire-bottom-bar">
           <button id="btn-lobby-mute" class="utility-btn" title="เปิด/ปิดเสียง">${DBD_MENU_ICONS.soundOn}<span>เสียง: เปิด</span></button>
           <button id="btn-lobby-settings" class="utility-btn" title="เปิดหน้าตั้งค่าเกม">${DBD_MENU_ICONS.settings}<span>ตั้งค่า</span></button>
-          <span class="utility-pill">DEATH IS NOT AN ESCAPE // 4v1 SURVIVAL HORROR</span>
+          <span class="utility-pill">OUTLAST THE NIGHT // ASHES BEFORE DAWN 4v1</span>
         </div>
 
         <!-- Archives / Rules Modal -->
@@ -466,19 +466,19 @@ export class SandboxHUD {
 
             <div class="manual-grid">
               <div class="manual-card">
-                <h3>${DBD_MENU_ICONS.flame} Endgame Collapse (2 นาที)</h3>
-                <p>เริ่มนับถอยหลังทันทีเมื่อเปิด Exit Gate บานแรก หรือเมื่อ Killer เหยียบปิด Hatch เวลาจะ<strong>ชะลอลง 50%</strong> เมื่อมีผู้รอดชีวิตล้มหรือถูกแขวน หากหมดเวลา The Entity จะสังเวยผู้ที่เหลือทั้งหมดทันที</p>
+                <h3>${DBD_MENU_ICONS.flame} Dawn Collapse (2 นาที)</h3>
+                <p>เริ่มนับถอยหลังทันทีเมื่อเปิด Exit Gate บานแรก หรือเมื่อ Killer เหยียบปิด Hatch เวลาจะ<strong>ชะลอลง 50%</strong> เมื่อมีผู้รอดชีวิตล้มหรือถูกแขวน หากหมดเวลา The Eclipse จะสังเวยผู้ที่เหลือทั้งหมดทันที</p>
               </div>
               <div class="manual-card">
                 <h3>${DBD_MENU_ICONS.hatch} ระบบ The Hatch (หลบหนีพิเศษ)</h3>
-                <p>เปิดอัตโนมัติเมื่อเหลือผู้รอดชีวิตคนสุดท้าย พร้อมเสียงฮัม 3D ให้ฟังหา Survivor กระโดดหนีได้แม้กำลังคลานอยู่ ส่วน Killer สามารถเหยียบปิด Hatch เพื่อเปิดไฟประตูและเริ่ม EGC ได้ทันที</p>
+                <p>เปิดอัตโนมัติเมื่อเหลือผู้รอดชีวิตคนสุดท้าย พร้อมเสียงฮัม 3D ให้ฟังหา Survivor กระโดดหนีได้แม้กำลังคลานอยู่ ส่วน Killer สามารถเหยียบปิด Hatch เพื่อเปิดไฟประตูและเริ่ม Dawn Collapse ได้ทันที</p>
               </div>
               <div class="manual-card">
                 <h3>${DBD_MENU_ICONS.hook} Anti-Face-Camp</h3>
                 <p>ก่อนประตูทางออกเปิดไฟ หาก Killer ยืนเฝ้าประชิดหน้าตะขอโดยไม่มีเพื่อนอยู่ใกล้ เกจ Anti-Face-Camp จะเพิ่มขึ้นจนเต็ม 100% ทำให้ผู้ถูกแขวนกด <kbd>Space / E</kbd> ปลดตัวเองลงจากตะขอได้ทันที</p>
               </div>
               <div class="manual-card">
-                <h3>${DBD_MENU_ICONS.archives} คำศัพท์ชุมชน Dead by Daylight</h3>
+                <h3>${DBD_MENU_ICONS.archives} คำศัพท์ 4v1 Survival Horror</h3>
                 <ul>
                   <li><strong>Camping / Face Camping:</strong> เฝ้าใกล้หรือประชิดหน้าตะขอ</li>
                   <li><strong>Tunneling:</strong> เน้นไล่ล่าเหยื่อคนเดิมซ้ำจนถูกสังเวย</li>
@@ -490,15 +490,15 @@ export class SandboxHUD {
               <div class="manual-card">
                 <h3>${DBD_MENU_ICONS.killerRole} คู่มือฆาตกรทั้ง 4 ตัว</h3>
                 <ul>
-                  <li><strong>The Trapper:</strong> วางกับดักหมีคุมจุด Loop/หน้าต่าง เหยื่อติดกับดักยกขึ้นบ่าได้ทันที</li>
-                  <li><strong>The Wraith:</strong> สั่นระฆังล่องหน 6.0 m/s ไร้ Terror Radius แล้วโผล่พุ่งโจมตี</li>
-                  <li><strong>The Huntress:</strong> ขวานขว้าง 5 เล่มข้ามหน้าต่าง/Pallet + Lullaby 45m (เติมที่ Locker)</li>
-                  <li><strong>The Hillbilly:</strong> เลื่อยยนต์พุ่ง 9.2–11.0 m/s ฟันทีเดียวล้ม + ตัด Pallet + Overdrive</li>
+                  <li><strong>The Ironjaw:</strong> วางกับดักเหล็กคุมจุด Loop/หน้าต่าง เหยื่อติดกับดักยกขึ้นบ่าได้ทันที</li>
+                  <li><strong>The Phantom:</strong> สั่นระฆังล่องหน 6.0 m/s ไร้ Terror Radius แล้วโผล่พุ่งโจมตี</li>
+                  <li><strong>The Woodsman:</strong> ขวานขว้าง 5 เล่มข้ามหน้าต่าง/Pallet + Lullaby 45m (เติมที่ Locker)</li>
+                  <li><strong>The Ravager:</strong> เลื่อยยนต์พุ่ง 9.2–11.0 m/s ฟันทีเดียวล้ม + ตัด Pallet + Overdrive</li>
                 </ul>
               </div>
               <div class="manual-card">
-                <h3>${DBD_MENU_ICONS.bloodweb} Bloodpoints, Bloodweb, Grade &amp; MMR</h3>
-                <p><strong>Bloodpoints</strong> สะสมจาก 4 หมวดต่อฝั่ง (สูงสุดหมวดละ 10,000 BP) ใช้ซื้อโหนดใน <strong>Bloodweb</strong> อัปเกรด Perk Tier I→II→III ส่วน <strong>Grade</strong> (Ash → Iridescent) วัดความก้าวหน้าจาก Pip และ <strong>MMR</strong> แยกอิสระใช้ปรับความเก่งบอทอัตโนมัติ</p>
+                <h3>${DBD_MENU_ICONS.bloodweb} Ash Points, Ashweb, Grade &amp; MMR</h3>
+                <p><strong>Ash Points (AP)</strong> สะสมจาก 4 หมวดต่อฝั่ง (สูงสุดหมวดละ 10,000 AP) ใช้ซื้อโหนดใน <strong>Ashweb</strong> อัปเกรด Perk Tier I→II→III ส่วน <strong>Grade</strong> (Ash → Crimson) วัดความก้าวหน้าจาก Pip และ <strong>MMR</strong> แยกอิสระใช้ปรับความเก่งบอทอัตโนมัติ</p>
               </div>
             </div>
           </div>
@@ -509,8 +509,8 @@ export class SandboxHUD {
           <div class="dbd-modal tutorial-modal-card">
             <div class="studio-header">
               <div>
-                <div class="studio-kicker">THE ENTITY'S TRIALS // TRAINING DRILLS</div>
-                <h2 class="studio-title">เลือกด่านฝึกสอนในสนามจริง (รับรางวัล Bloodpoints)</h2>
+                <div class="studio-kicker">ASHES BEFORE DAWN // TRAINING DRILLS</div>
+                <h2 class="studio-title">เลือกด่านฝึกสอนในสนามจริง (รับรางวัล Ash Points)</h2>
               </div>
               <button id="btn-close-tutorial" class="studio-icon-btn">✕</button>
             </div>
@@ -524,7 +524,7 @@ export class SandboxHUD {
         <div id="dbd-summary-card" class="dbd-modal summary-modal"></div>
       </div>
 
-      <!-- AUTHENTIC IN-GAME DEAD BY DAYLIGHT TRIAL HUD -->
+      <!-- IN-GAME 4v1 TRIAL HUD -->
       <div id="dbd-hud" class="dbd-hud hidden">
         <div class="hud-top-left">
           <div id="hud-mode-pill" class="hud-phase-pill">4v1 TRIAL VS BOTS</div>
@@ -533,10 +533,10 @@ export class SandboxHUD {
           <div id="hud-perf" class="hud-perf">60 FPS</div>
         </div>
 
-        <!-- Top-Center Endgame Collapse Volcanic Bar -->
+        <!-- Top-Center Dawn Collapse Volcanic Bar -->
         <div id="hud-egc-bar" class="hud-egc-bar hidden">
           <div class="egc-header">
-            <span class="egc-title">${DBD_MENU_ICONS.flame} ENDGAME COLLAPSE</span>
+            <span class="egc-title">${DBD_MENU_ICONS.flame} DAWN COLLAPSE</span>
             <span id="hud-egc-slow" class="egc-slow-tag hidden">ชะลอเวลา 50%</span>
             <span id="hud-egc-time" class="egc-time">2:00</span>
           </div>
@@ -549,7 +549,7 @@ export class SandboxHUD {
         <div id="hud-tutorial-box" class="hud-tutorial-box hidden"></div>
         <div id="hud-survivor-roster" class="hud-survivor-roster hidden"></div>
 
-        <!-- Right-Edge Bloodpoints Score Feed -->
+        <!-- Right-Edge Ash Points Score Feed -->
         <div id="hud-bp-feed" class="hud-bp-feed"></div>
 
         <div id="hud-controls" class="hud-top-right">
@@ -583,7 +583,7 @@ export class SandboxHUD {
           </div>
         </div>
 
-        <!-- Authentic Dead by Daylight Center-Bottom Hook Sacrifice Bar (Stage 1 -> Stage 2 Midpoint -> Entity!) -->
+        <!-- Center-Bottom Hook Sacrifice Bar (Stage 1 -> Stage 2 Midpoint -> Eclipse!) -->
         <div id="hud-hook-panel" class="hud-hook-panel hidden">
           <div class="hook-claw-wing left">${DBD_MENU_ICONS.chaseClawLeft}</div>
           <div class="hook-panel-core">
@@ -593,7 +593,7 @@ export class SandboxHUD {
             </div>
             <div class="hook-life-track">
               <div id="hud-hook-fill" class="hook-life-fill"></div>
-              <div class="hook-midpoint-divider" title="จุดเปลี่ยนสู่ระยะที่ 2 (The Entity)"></div>
+              <div class="hook-midpoint-divider" title="จุดเปลี่ยนสู่ระยะที่ 2 (The Eclipse)"></div>
             </div>
             <div id="hud-hook-sub-hint" class="hook-sub-hint">มองเห็นออร่าเพื่อนทั้งแผนที่ • กด [E / คลิกซ้าย] ค้าง พยายามหลุด (4%)</div>
           </div>
@@ -886,10 +886,10 @@ export class SandboxHUD {
       badgeEl.innerHTML = renderGradeCrestSvg(topGrade);
     }
     if (bwSubEl) {
-      bwSubEl.textContent = `${profile.bloodpoints.toLocaleString()} BP • Surv Lv.${profile.survivorLevel} / Kill Lv.${profile.killerLevel}${profile.nextTrialBpBonusPct > 0 ? ` • +${profile.nextTrialBpBonusPct}% BP` : ''}`;
+      bwSubEl.textContent = `${profile.bloodpoints.toLocaleString()} AP • Surv Lv.${profile.survivorLevel} / Kill Lv.${profile.killerLevel}${profile.nextTrialBpBonusPct > 0 ? ` • +${profile.nextTrialBpBonusPct}% AP` : ''}`;
     }
     if (tutSubEl) {
-      tutSubEl.textContent = `ผ่านแล้ว ${profile.completedDrills.length} / 3 ด่าน • รับรางวัล Bloodpoints ฟรี`;
+      tutSubEl.textContent = `ผ่านแล้ว ${profile.completedDrills.length} / 3 ด่าน • รับรางวัล Ash Points ฟรี`;
     }
   }
 
@@ -905,7 +905,7 @@ export class SandboxHUD {
         <div class="tut-drill-card ${done ? 'done' : ''}">
           <div class="tut-drill-head">
             <span class="tut-drill-lvl">${roleIcon} ${drill.levelLabelTh}</span>
-            <span class="tut-drill-reward">${done ? '✓ ผ่านแล้ว' : `+${drill.bpReward.toLocaleString()} BP`}</span>
+            <span class="tut-drill-reward">${done ? '✓ ผ่านแล้ว' : `+${drill.bpReward.toLocaleString()} AP`}</span>
           </div>
           <h3>${drill.titleTh}</h3>
           <p>${drill.descTh}</p>
@@ -938,7 +938,7 @@ export class SandboxHUD {
     if (this.selectedKillerChoice === 'random') {
       iconEl.innerHTML = getKillerIcon('random');
       titleEl.textContent = 'เล่นฝั่งฆาตกร (สุ่มจาก 4 KILLERS)';
-      subEl.textContent = 'สุ่มเล่น The Trapper / The Wraith / The Huntress / The Hillbilly';
+      subEl.textContent = 'สุ่มเล่น The Ironjaw / The Phantom / The Woodsman / The Ravager';
     } else {
       const def = KILLER_BY_ID[this.selectedKillerChoice];
       iconEl.innerHTML = getKillerIcon(def.id);
@@ -1023,7 +1023,7 @@ export class SandboxHUD {
         <li><kbd>${kInteract} / M1 ค้าง</kbd> ซ่อมไฟ / ช่วย / รักษา / ค้นกล่อง / ปลดกับดัก / เปิดประตู</li>
         <li><kbd>M2 / ${kUse} ค้าง</kbd> ใช้ไอเทม (Med-Kit / ไฟฉาย / Sabotage / Map / Key)</li>
         <li><kbd>${kSec}</kbd> Skill Check / Pallet / Vault / Locker / Hatch / ปลดตัว</li>
-        <li><kbd>${kAbil}</kbd> Dead Hard • <kbd>${kAura}</kbd> Aura • <kbd>${kStudio}</kbd> Studio • <kbd>Esc</kbd> พัก</li>
+        <li><kbd>${kAbil}</kbd> Last Stand • <kbd>${kAura}</kbd> Aura • <kbd>${kStudio}</kbd> Studio • <kbd>Esc</kbd> พัก</li>
       `;
     } else {
       const kDef = KILLER_BY_ID[killerId];
@@ -1093,7 +1093,7 @@ export class SandboxHUD {
     this.modePillEl.classList.remove('online-pill');
     this.roleBadgeEl.textContent = isSurvivor
       ? 'SURVIVOR // THIRD PERSON'
-      : 'KILLER: THE TRAPPER // FIRST PERSON';
+      : 'KILLER: THE IRONJAW // FIRST PERSON';
     this.roleBadgeEl.className = `hud-role-badge ${isSurvivor ? 'survivor' : 'killer'}`;
     this.crosshairEl.classList.toggle('hidden', isSurvivor);
 
@@ -1212,15 +1212,15 @@ export class SandboxHUD {
       this.hookPanelEl.classList.toggle('stage-3', hk.ascending);
       this.hookFillEl.style.width = `${Math.max(0, Math.min(100, hk.totalLifeFrac * 100)).toFixed(1)}%`;
       if (hk.ascending) {
-        this.hookStageTitleEl.textContent = 'THE ENTITY กำลังสังเวย... (STAGE 3)';
+        this.hookStageTitleEl.textContent = 'THE ECLIPSE กำลังสังเวย... (STAGE 3)';
         this.hookTimeEl.textContent = 'SACRIFICED';
-        this.hookSubHintEl.textContent = 'ความตายไม่ใช่ทางหลบหนี — DEATH IS NOT AN ESCAPE';
+        this.hookSubHintEl.textContent = 'แสงแรกไม่เคยมาถึง — CLAIMED BY THE ECLIPSE';
       } else if (hk.stage === 2) {
-        this.hookStageTitleEl.textContent = 'ระยะที่ 2 (STRUGGLE) — THE ENTITY กำลังจู่โจม!';
+        this.hookStageTitleEl.textContent = 'ระยะที่ 2 (STRUGGLE) — THE ECLIPSE กำลังจู่โจม!';
         this.hookTimeEl.textContent = formatClock(hk.remainingSec);
         this.hookSubHintEl.textContent = hk.canSelfUnhook
           ? 'เกจ Anti-Camp เต็ม 100%! กด [SPACE / E] ปลดตัวเองทันที!'
-          : `กด [${formatKeyCode(this.activeKeybindings.secondary).toUpperCase()}] ให้ตรงจังหวะ Skill Check เพื่อดันกรงเล็บ The Entity!`;
+          : `กด [${formatKeyCode(this.activeKeybindings.secondary).toUpperCase()}] ให้ตรงจังหวะ Skill Check เพื่อดันกรงเล็บ The Eclipse!`;
       } else {
         this.hookStageTitleEl.textContent = 'ถูกแขวนบนตะขอ — ระยะที่ 1 (STAGE 1)';
         this.hookTimeEl.textContent = formatClock(hk.remainingSec);
@@ -1548,7 +1548,7 @@ export class SandboxHUD {
       })
       .join('');
     const html = `
-      <div class="bp-total-pill"><span class="bp-tri">▲</span><span>${totalBp.toLocaleString()} BP</span></div>
+      <div class="bp-total-pill"><span class="bp-tri">▲</span><span>${totalBp.toLocaleString()} AP</span></div>
       ${itemsHtml}
     `;
     if (html !== this.lastBpHtml) {
@@ -1567,7 +1567,7 @@ export class SandboxHUD {
     const html = `
       <div class="tut-hud-head">
         <span>${DBD_MENU_ICONS.tutorial} ${tut.levelLabelTh}</span>
-        <span class="tut-hud-bp">+${tut.bpReward.toLocaleString()} BP</span>
+        <span class="tut-hud-bp">+${tut.bpReward.toLocaleString()} AP</span>
       </div>
       <div class="tut-hud-list">
         ${tut.steps
@@ -1673,7 +1673,7 @@ export class SandboxHUD {
     const extras: string[] = [];
     if (summary.killerId) extras.push(KILLER_BY_ID[summary.killerId].nameEn.toUpperCase());
     if (summary.hatchEscaped) extras.push('ESCAPED THROUGH THE HATCH');
-    if (summary.egcTriggered) extras.push(`ENDGAME COLLAPSE (SACRIFICED ${summary.egcKills})`);
+    if (summary.egcTriggered) extras.push(`DAWN COLLAPSE (SACRIFICED ${summary.egcKills})`);
 
     const progHtml = summary.progression
       ? `
@@ -1697,11 +1697,11 @@ export class SandboxHUD {
           </div>
           <div class="sp-reward-strip">
             <div class="sp-reward-chip bp">
-              <span>BLOODPOINTS EARNED</span>
-              <strong>+${summary.progression.totalBpEarned.toLocaleString()} BP${summary.progression.bonusBpPct > 0 ? ` (+${summary.progression.bonusBpPct}%)` : ''}</strong>
+              <span>ASH POINTS EARNED</span>
+              <strong>+${summary.progression.totalBpEarned.toLocaleString()} AP${summary.progression.bonusBpPct > 0 ? ` (+${summary.progression.bonusBpPct}%)` : ''}</strong>
             </div>
             <div class="sp-reward-chip shard">
-              <span>IRIDESCENT SHARDS</span>
+              <span>SOUL SHARDS</span>
               <strong>+${summary.progression.shardsEarned}</strong>
             </div>
             <div class="sp-reward-chip grade">
@@ -1748,7 +1748,7 @@ export class SandboxHUD {
       </div>
 
       <div class="summary-btn-row">
-        <button id="btn-summary-bloodweb" class="dbd-role-btn compact-btn bloodweb-summary-btn">${DBD_MENU_ICONS.bloodweb}<span>เปิด Bloodweb</span></button>
+        <button id="btn-summary-bloodweb" class="dbd-role-btn compact-btn bloodweb-summary-btn">${DBD_MENU_ICONS.bloodweb}<span>เปิด Ashweb</span></button>
         <button id="btn-summary-again" class="dbd-role-btn survivor compact-btn">${DBD_MENU_ICONS.play}<span>${playAgainLabel}</span></button>
         <button id="btn-summary-lobby" class="dbd-role-btn killer compact-btn">${DBD_MENU_ICONS.tally5}<span>กลับกองไฟ</span></button>
       </div>

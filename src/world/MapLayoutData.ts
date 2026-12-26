@@ -139,8 +139,8 @@ for (const lp of FILLER_PALLETS) {
  * Shared identically by Client 3D MapBuilder and Node.js Authoritative Multiplayer Server.
  */
 export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
-  nameTh: 'โรงหลอมเหล็กแมคมิลแลน',
-  nameEn: 'MacMillan Foundry',
+  nameTh: 'โรงหลอมเหล็กแบล็คฟอร์จ',
+  nameEn: 'Blackforge Foundry',
   zones: [
     { id: 'foundry', nameTh: 'โรงหลอมเหล็กหลัก', nameEn: 'The Foundry', minX: -11, maxX: 11, minZ: -9, maxZ: 9 },
     { id: 'shack', nameTh: 'กระท่อมฆาตกร', nameEn: 'Killer Shack', minX: -35, maxX: -21, minZ: -35, maxZ: -21 },

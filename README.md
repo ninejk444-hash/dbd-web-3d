@@ -1,4 +1,4 @@
-# DEAD BY DAYLIGHT — Web 3D (MacMillan Foundry)
+# ASHES BEFORE DAWN — Web 3D 4v1 Horror (Blackforge Foundry)
 
 เกม **Asymmetrical 4v1 Horror Survival 3D** บนเว็บเบราว์เซอร์ พัฒนาด้วย **Three.js + TypeScript + Authoritative WebSocket Server (Node.js)**
 
@@ -6,18 +6,18 @@
 
 ## ฟีเจอร์หลักที่มีครบพร้อมเล่น
 
-- **แผนที่ 3D MacMillan Foundry (84m × 84m)**: 7 Generators, 9 Hooks, 11 Pallets, 7 Windows, 2 Exit Gates, Lockers, Supply Chests, Hatch และระบบแสงจันทร์ PBR + UnrealBloom + Horror Film Grain
-- **4 Killers พร้อมพลังพิเศษ, Viewmodel และเสียง 3D เฉพาะตัว**:
-  - **The Trapper** (Bear Traps 6 ชิ้น + วาง/เก็บ/จับเหยื่อ)
-  - **The Wraith** (Wailing Bell Cloak 6.0 m/s + Surprise Uncloak Boost)
-  - **The Huntress** (Hunting Hatchets ขว้างระยะไกล + เติมที่ Locker + Lullaby 45m)
-  - **The Hillbilly** (Chainsaw Sprint 9.2–11.0 m/s + Overdrive + ตัด Pallet)
-- **ระบบ Survivor ครบสูตร**: Skill Checks (Generator / Heal / Hook Stage 2 Struggle), Anti-Face-Camp, Stage 3 Entity Ascension, Endgame Collapse, Hatch + Skeleton Key, 5 ไอเทมพร้อมคลังและระบบใช้หมดจริง (Med-Kit, Flashlight + Save, Toolbox + Sabotage, Map, Skeleton Key)
-- **11 Perks พร้อม Tier I–III & Bloodweb**: อัปเกรด Perk/ไอเทม/Offering ผ่าน Bloodweb, เก็บ Bloodpoints / Shards / Grade Pips / MMR พร้อม Export & Import Save `.json`
+- **แผนที่ 3D Blackforge Foundry (84m × 84m)**: 7 Generators, 9 Hooks, 11 Pallets, 7 Windows, 2 Exit Gates, Lockers, Supply Chests, Hatch และระบบแสงจันทร์ PBR + UnrealBloom + Horror Film Grain
+- **4 Original Killers พร้อมพลังพิเศษ, Viewmodel และเสียง 3D เฉพาะตัว**:
+  - **The Ironjaw** (Jaw Snares กับดักเหล็ก 6 ชิ้น + วาง/เก็บ/จับเหยื่อ)
+  - **The Phantom** (Hollow Bell Cloak ล่องหน 6.0 m/s + Surprise Uncloak Boost)
+  - **The Woodsman** (Throwing Axes ขวานขว้างระยะไกล + เติมที่ Locker + Lullaby 45m)
+  - **The Ravager** (Sawblade Rush 9.2–11.0 m/s + Overdrive + ตัด Pallet)
+- **ระบบ Survivor ครบสูตร**: Skill Checks (Generator / Heal / Hook Stage 2 Struggle), Anti-Face-Camp, Stage 3 Eclipse Ascension, Dawn Collapse, Hatch + Skeleton Key, 5 ไอเทมพร้อมคลังและระบบใช้หมดจริง (Med-Kit, Flashlight + Save, Toolbox + Sabotage, Map, Skeleton Key)
+- **11 Perks พร้อม Tier I–III, Ashweb & ร้าน Soul Shards**: อัปเกรด Perk/ไอเทม/Offering ผ่าน Ashweb, ปลดล็อกชุด 3D Survivor 6 สี, เก็บ Ash Points / Soul Shards / Grade Pips / MMR / ประวัติการแข่ง พร้อม Export & Import Save `.json`
 - **โหมดการเล่น 4 แบบ**:
   1. **Play vs Bots (4v1)** — เล่นได้ทั้งฝั่ง Survivor และ Killer (AI A* 0.75m Navigation)
-  2. **Online Multiplayer 4v1** — Authoritative Server (30Hz Physics / 20Hz Snapshots), สร้างห้อง/แชร์ลิงก์ `?room=CODE`, AI Bot Backfill, Disconnect Takeover, Anti-Cheat & Anti-Wallhack
-  3. **Training Drills (3 ระดับ)** — ด่านฝึกสอน Beginner / Intermediate / Advanced พร้อมรางวัล BP
+  2. **Online Multiplayer 4v1** — Authoritative Server (30Hz Physics / 20Hz Snapshots), สร้างห้อง/แชร์ลิงก์ `?room=CODE`, AI Bot Backfill, Auto-Reconnect 25 วินาที, Host Kick, Anti-Cheat & Anti-Wallhack
+  3. **Training Drills (3 ระดับ)** — ด่านฝึกสอน Beginner / Intermediate / Advanced พร้อมรางวัล AP
   4. **Sandbox + Model Studio (`[M]`)** — รองรับนำเข้าโมเดลคนจริง `.glb / .gltf / .fbx` + ท่าทาง Mixamo 26 ท่า
 - **3D Spatial Web Audio**: เสียงสังเคราะห์ครบทุกเหตุการณ์ (Terror Radius Heartbeat, Chase Music, Directional Generator/Hatch/Lullaby, 3D Footsteps/Screams/Explosions)
 

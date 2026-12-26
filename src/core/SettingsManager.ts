@@ -63,7 +63,7 @@ export const KEY_ACTION_META: ReadonlyArray<{
   { action: 'interact', labelTh: 'โต้ตอบหลัก (Interact)', labelEn: 'Primary Action', descTh: 'ซ่อมไฟ / รักษา / ช่วยเพื่อน / อุ้ม / แขวน / เตะไฟ' },
   { action: 'secondary', labelTh: 'กระโดด / Pallet / Skill Check', labelEn: 'Secondary / Vault', descTh: 'กด Skill Check, ทิ้ง Pallet, ข้ามหน้าต่าง, เข้าตู้ Locker' },
   { action: 'useItem', labelTh: 'ใช้ไอเทม / พลัง Killer', labelEn: 'Item / Killer Power', descTh: 'กดร่วมกับคลิกขวา (Med-Kit, ไฟฉาย, กับดัก, ระฆัง, ขวาน, เลื่อย)' },
-  { action: 'ability', labelTh: 'ใช้สกิล Perk (Dead Hard)', labelEn: 'Active Ability', descTh: 'กดใช้ Dead Hard รับการฟันขณะบาดเจ็บและกำลังวิ่ง' },
+  { action: 'ability', labelTh: 'ใช้สกิล Perk (Last Stand)', labelEn: 'Active Ability', descTh: 'กดใช้ Last Stand รับการฟันขณะบาดเจ็บและกำลังวิ่ง' },
   { action: 'auraToggle', labelTh: 'เปิด/ปิด Aura Debug', labelEn: 'Toggle Aura Debug', descTh: 'ตรวจดูตำแหน่งวัตถุทั้งฉากผ่านกำแพง' },
   { action: 'helpToggle', labelTh: 'ซ่อน/แสดง คู่มือปุ่ม', labelEn: 'Toggle Controls HUD', descTh: 'ย่อหรือขยายกล่องคำอธิบายปุ่มมุมขวาบน' },
   { action: 'studioToggle', labelTh: 'เปิด Model & Anim Studio', labelEn: 'Model Studio', descTh: 'เข้าสู่ห้องพรีวิวและนำเข้าโมเดล 3D .GLB/.FBX' },

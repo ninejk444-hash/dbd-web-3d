@@ -190,7 +190,7 @@ export class SettingsUI {
         <div class="set-row">
           <div class="set-info">
             <div class="set-label">เสียงเอฟเฟกต์รอบทิศทาง (3D SFX)</div>
-            <div class="set-desc">เสียงฝีเท้า, กรีดร้อง, ฟันอาวุธ, ระฆัง Wraith, เลื่อยยนต์, กับดักหมี, Skill Check</div>
+            <div class="set-desc">เสียงฝีเท้า, กรีดร้อง, ฟันอาวุธ, ระฆัง Phantom, เลื่อยยนต์, กับดักเหล็ก, Skill Check</div>
           </div>
           <div class="set-control range-wrap">
             <input id="set-vol-sfx" type="range" min="0" max="100" step="1" value="${Math.round(s.sfxVolume * 100)}" />
@@ -201,7 +201,7 @@ export class SettingsUI {
         <div class="set-row">
           <div class="set-info">
             <div class="set-label">เสียงหัวใจ, เพลงไล่ล่า &amp; Lullaby (Music &amp; Terror)</div>
-            <div class="set-desc">เสียงหัวใจ Terror Radius, เพลง Chase Music และเสียงฮัม Lullaby 45m ของ Huntress</div>
+            <div class="set-desc">เสียงหัวใจ Terror Radius, เพลง Chase Music และเสียงฮัม Lullaby 45m ของ Woodsman</div>
           </div>
           <div class="set-control range-wrap">
             <input id="set-vol-music" type="range" min="0" max="100" step="1" value="${Math.round(s.musicVolume * 100)}" />
@@ -222,7 +222,7 @@ export class SettingsUI {
 
         <div class="set-row">
           <div class="set-info">
-            <div class="set-label">หัวใจเต้นบนหน้าอกผู้รอดชีวิต (Visual Terror Radius — แบบ DBD)</div>
+            <div class="set-label">หัวใจเต้นบนหน้าอกผู้รอดชีวิต (Visual Terror Radius)</div>
             <div class="set-desc">แสดงหัวใจสีแดงเรืองแสงเต้นกลางหน้าอก Survivor ซิงก์กับเสียงหัวใจเต้นเมื่อ Killer เข้าใกล้</div>
           </div>
           <div class="set-control">

@@ -182,7 +182,7 @@ export class LoadoutUI {
               const stock = this.progression.getItemStock(item.id);
               const outOfStock = stock <= 0;
               return `
-                <button class="lo-item-card ${this.loadout.survivorItem === item.id ? 'selected' : ''} ${outOfStock ? 'out-of-stock' : ''}" data-item="${item.id}" ${outOfStock ? 'disabled title="ไอเทมหมดคลัง — ซื้อเพิ่มได้ใน Bloodweb"' : ''}>
+                <button class="lo-item-card ${this.loadout.survivorItem === item.id ? 'selected' : ''} ${outOfStock ? 'out-of-stock' : ''}" data-item="${item.id}" ${outOfStock ? 'disabled title="ไอเทมหมดคลัง — ซื้อเพิ่มได้ใน Ashweb"' : ''}>
                   <div class="lo-item-top-row">
                     <span class="lo-item-ico">${getItemIcon(item.id)}</span>
                     <span class="lo-stock-pill">${outOfStock ? 'หมดคลัง' : `x${stock}`}</span>
@@ -290,9 +290,9 @@ export class LoadoutUI {
       </div>
 
       <div class="lo-footer">
-        <span>คลิกขวา / กด <kbd>F</kbd> ใช้ไอเทมหรือพลังพิเศษของ Killer • กด <kbd>Q</kbd> ใช้ Dead Hard</span>
+        <span>คลิกขวา / กด <kbd>F</kbd> ใช้ไอเทมหรือพลังพิเศษของ Killer • กด <kbd>Q</kbd> ใช้ Last Stand</span>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button id="lo-open-bw-btn" class="mini-btn">${DBD_MENU_ICONS.bloodweb} อัปเกรดใน Bloodweb</button>
+          <button id="lo-open-bw-btn" class="mini-btn">${DBD_MENU_ICONS.bloodweb} อัปเกรดใน Ashweb</button>
           <button id="lo-done-btn" class="mini-btn primary">✓ บันทึกและปิดหน้าต่าง</button>
         </div>
       </div>

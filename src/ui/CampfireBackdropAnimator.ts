@@ -47,21 +47,21 @@ interface FogBank {
   tint: 'cold' | 'crimson' | 'warm';
 }
 
-// Pixel-locked anchors in normalized lobby-campfire-horror.jpg coordinates (1344x756)
-const CAMPFIRE_UV = { u: 0.486, v: 0.638 };
-const MOON_UV = { u: 0.562, v: 0.146 };
-const KILLER_AURA_UV = { u: 0.782, v: 0.245 };
-const CLEAVER_UV = { u: 0.635, v: 0.858 };
+// Pixel-locked anchors in normalized lobby-campfire-horror.jpg coordinates (16:9)
+const CAMPFIRE_UV = { u: 0.398, v: 0.768 };
+const MOON_UV = { u: 0.365, v: 0.115 };
+const KILLER_AURA_UV = { u: 0.785, v: 0.215 };
+const CLEAVER_UV = { u: 0.582, v: 0.855 };
 
 /**
- * Real-time 60 FPS Living Horror Dead by Daylight Campfire Scene.
- * Renders the haunted MacMillan Forest Campfire & looming Trapper with:
+ * Real-time 60 FPS Living Horror Ashes Before Dawn Campfire Scene.
+ * Renders the haunted Blackforge Forest Campfire & looming Ironjaw with:
  * - Subtle uneasy handheld camera breathing & smooth mouse parallax
  * - Pixel-locked dancing campfire flames & flickering blood-orange ground glow
  * - Rising embers, curling smoke & drifting charred ash flakes
- * - Sinister crimson Entity smoke coiling behind The Trapper's mask & shoulders
- * - Creeping corner Entity spider-tendrils + rare distant cold storm lightning flashes
- * - Subtle cold moonlight shafts & glinting blood-stained cleaver edge
+ * - Sinister crimson Eclipse smoke coiling behind The Ironjaw's visor & shoulders
+ * - Creeping corner tendrils + rare distant cold storm lightning flashes
+ * - Subtle cold moonlight shafts & glinting forged iron poker edge
  */
 export class CampfireBackdropAnimator {
   private canvas: HTMLCanvasElement;

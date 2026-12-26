@@ -4,10 +4,10 @@ import { DBD_MENU_ICONS } from './DbdIcons';
 const SURVIVOR_TIPS_TH = [
   'อย่าวิ่งโดยไม่จำเป็น เพราะการวิ่งจะทิ้งรอย Scratch Marks สีเลือดบนพื้นและผนังให้ Killer แกะรอยได้ง่าย',
   'ฟังเสียงหัวใจ (Terror Radius) ให้ดี — ยิ่งเต้นถี่และหนัก แสดงว่าฆาตกรกำลังประชิดหลังคุณอยู่',
-  'ซ่อม Generator ให้ครบ 5 จาก 7 เครื่อง เพื่อจ่ายไฟเปิดประตูทางออก Exit Gate ทั้งสองฝั่งของ MacMillan Foundry',
+  'ซ่อม Generator ให้ครบ 5 จาก 7 เครื่อง เพื่อจ่ายไฟเปิดประตูทางออก Exit Gate ทั้งสองฝั่งของ Blackforge Foundry',
   'หากเพื่อนถูกแขวนบนตะขอ จงแบ่งหน้าที่ให้หนึ่งคนเข้าช่วยเหลือ ขณะที่คนอื่นเร่งซ่อมเครื่องปั่นไฟต่อ',
   'การทิ้ง Pallet กระแทกหน้า Killer จะทำให้มันมึนงง (Pallet Stun) และสามารถช่วยเพื่อนที่ถูกอุ้มให้หลุดทันที!',
-  'ระวังอย่ากระโดดหน้าต่างเดิมซ้ำครบ 3 ครั้งระหว่างถูกไล่ล่า เพราะ The Entity จะปิดผนึกหน้าต่างชั่วคราว',
+  'ระวังอย่ากระโดดหน้าต่างเดิมซ้ำครบ 3 ครั้งระหว่างถูกไล่ล่า เพราะ The Eclipse จะปิดผนึกหน้าต่างชั่วคราว',
   'หากกด Skill Check พลาด เครื่องปั่นไฟจะระเบิด เสียความคืบหน้า และส่งเสียงเรียกฆาตกรมาหาทันที',
 ];
 
@@ -15,15 +15,15 @@ const KILLER_TIPS_TH = [
   'ไล่แกะรอย Scratch Marks สีส้มแดงและหยดเลือดสด (Blood Trails) เพื่อสะกดรอยตามเหยื่อในหมอกหนาทึบ',
   'อย่าจมปลักไล่เหยื่อคนเดิมนานเกินไป หากเหยื่อวน Loop เก่ง ให้ตัดใจไปกดดันเครื่องปั่นไฟที่ใกล้เสร็จแทน',
   'เมื่อฟันเหยื่อล้มลง (Dying) ให้รีบอุ้มไปแขวนบนตะขอสังเวย (Hook) ก่อนที่เหยื่อจะดิ้นหลุดจากบ่า',
-  'เมื่อแขวนเหยื่อครบ 3 ขั้น หรือปล่อยเวลาหมดลง กรงเล็บของ The Entity จะฉีกกระชากเหยื่อออกจากโลกนี้ทันที',
+  'เมื่อแขวนเหยื่อครบ 3 ขั้น หรือปล่อยเวลาหมดลง กรงเล็บแห่ง The Eclipse จะฉีกกระชากเหยื่อออกจากโลกนี้ทันที',
   'ใช้แสง Red Stain ด้านหน้าหลอกทิศทาง (Mind Game) ตามมุมอับและกำแพงเพื่อตัดเส้นทางหนีของเหยื่อ',
   'เตะทำลาย Generator ที่ถูกซ่อมค้างไว้ (กด E/Space) เพื่อให้เครื่องถดถอยและบีบเกมฝั่งผู้รอดชีวิต',
 ];
 
 const GENERAL_TIPS_TH = [
-  'ความตายไม่ใช่ทางหนี (Death Is Not An Escape) — ซ่อมเครื่องปั่นไฟ 5 เครื่องหรือล่าสังเวยเหยื่อให้สิ้นซาก',
+  'แสงแรกคือความหวังเดียว (Outlast The Night) — ซ่อมเครื่องปั่นไฟ 5 เครื่องหรือล่าสังเวยเหยื่อก่อนรุ่งสาง',
   'คุณสามารถนำเข้าโมเดลตัวละคร 3D จริง (.glb / .fbx) พร้อมท่าทาง Mixamo ผ่านคลังโมเดล 3D (กด M)',
-  'กด [V] ระหว่างการเล่นเพื่อเปิด/ปิด Aura ตรวจจับตำแหน่งเครื่องปั่นไฟ, ตะขอ และประตูใน MacMillan Foundry',
+  'กด [V] ระหว่างการเล่นเพื่อเปิด/ปิด Aura ตรวจจับตำแหน่งเครื่องปั่นไฟ, ตะขอ และประตูใน Blackforge Foundry',
 ];
 
 interface EmberParticle {
@@ -77,14 +77,14 @@ export class LoadingScreenUI {
     this.overlayEl.className = 'dbd-loading-screen hidden';
     this.overlayEl.innerHTML = `
       <div class="loading-bg-wrap">
-        <img class="loading-bg-img" src="/images/loading-screen.jpg" alt="Dead by Daylight Loading" onerror="this.style.display='none'" />
+        <img class="loading-bg-img" src="/images/loading-screen.jpg" alt="Ashes Before Dawn Loading" onerror="this.style.display='none'" />
         <div class="loading-bg-vignette"></div>
       </div>
       <div class="loading-entity-corners" aria-hidden="true"></div>
       <canvas id="loading-embers" class="loading-embers"></canvas>
 
       <div class="loading-top-bar">
-        <div id="loading-header-tag" class="loading-header-tag">MACMILLAN FOUNDRY // ENTERING THE FOG</div>
+        <div id="loading-header-tag" class="loading-header-tag">BLACKFORGE FOUNDRY // ENTERING THE FOG</div>
         <div class="loading-tally-pulse" aria-hidden="true">${DBD_MENU_ICONS.tally5}</div>
       </div>
 
@@ -98,13 +98,13 @@ export class LoadingScreenUI {
         </div>
 
         <div class="loading-tip-card">
-          <div id="loading-tip-title" class="loading-tip-title">THE ENTITY'S REALM // SURVIVOR TIP</div>
+          <div id="loading-tip-title" class="loading-tip-title">ASHES BEFORE DAWN // SURVIVOR TIP</div>
           <div id="loading-tip-body" class="loading-tip-body"></div>
         </div>
 
         <div class="loading-progress-wrap">
           <div class="loading-status-row">
-            <span id="loading-status-text" class="loading-status-text">กำลังเข้าสู่หมอกแห่ง The Entity...</span>
+            <span id="loading-status-text" class="loading-status-text">กำลังเข้าสู่หมอกแห่งสุริยคราส...</span>
             <span id="loading-pct-text" class="loading-pct-text">0%</span>
           </div>
           <div class="loading-bar-track">
@@ -153,7 +153,7 @@ export class LoadingScreenUI {
     }
     const pool = [...GENERAL_TIPS_TH, ...SURVIVOR_TIPS_TH];
     const body = pool[Math.floor(Math.random() * pool.length)];
-    return { title: "THE ENTITY'S REALM // DEATH IS NOT AN ESCAPE", body };
+    return { title: 'ASHES BEFORE DAWN // OUTLAST THE NIGHT', body };
   }
 
   async runSequence(
@@ -181,7 +181,7 @@ export class LoadingScreenUI {
       this.targetPct = 100;
       this.displayPct = 100;
       this.applyProgressVisuals(100);
-      this.statusEl.textContent = 'หมอกเปิดออกแล้ว — ยินดีต้อนรับสู่ดินแดนของ The Entity...';
+      this.statusEl.textContent = 'หมอกเปิดออกแล้ว — ยินดีต้อนรับสู่ดินแดนแห่ง Ashes Before Dawn...';
       await this.sleep(240);
     } finally {
       await this.hide();

@@ -376,11 +376,11 @@ export class Game {
     this.isLoading = true;
     try {
       await this.loadingUI.runSequence(
-        'DEAD BY DAYLIGHT • LOADING THE ENTITY\'S REALM',
+        'ASHES BEFORE DAWN • ENTERING BLACKFORGE REALM',
         'boot',
         [
           { label: 'กำลังโหลดพื้นผิว PBR, แสงจันทร์ IBL และระบบ Post-Processing...', targetPct: 30, delayMs: 180 },
-          { label: 'กำลังจัดเตรียมแผนที่ MacMillan Foundry (84m × 84m)...', targetPct: 65, delayMs: 180 },
+          { label: 'กำลังจัดเตรียมแผนที่ Blackforge Foundry (84m × 84m)...', targetPct: 65, delayMs: 180 },
           {
             label: 'กำลังสแกนไฟล์โมเดลคนจริง (.GLB / .FBX) ใน public/models/...',
             targetPct: 90,
@@ -389,7 +389,7 @@ export class Game {
               await this.scanAndLoadPublicModels(false);
             },
           },
-          { label: 'เชื่อมต่อเข้าสู่ Lobby แห่ง The Entity สำเร็จ...', targetPct: 100, delayMs: 120 },
+          { label: 'เชื่อมต่อเข้าสู่ Lobby แห่ง Ashes Before Dawn สำเร็จ...', targetPct: 100, delayMs: 120 },
         ],
       );
     } finally {
@@ -510,13 +510,13 @@ export class Game {
     const roleHeader = settings.tutorialDrillId
       ? `TRAINING DRILL • ${TUTORIAL_DRILL_BY_ID[settings.tutorialDrillId].levelLabelTh.toUpperCase()}`
       : settings.playerRole === 'survivor'
-        ? `MACMILLAN FOUNDRY • 4v1 SURVIVOR TRIAL (ระดับ${diffTh})`
-        : `MACMILLAN FOUNDRY • 4v1 ${kDef.nameEn.toUpperCase()} TRIAL (ระดับ${diffTh})`;
+        ? `BLACKFORGE FOUNDRY • 4v1 SURVIVOR TRIAL (ระดับ${diffTh})`
+        : `BLACKFORGE FOUNDRY • 4v1 ${kDef.nameEn.toUpperCase()} TRIAL (ระดับ${diffTh})`;
 
     try {
       await this.loadingUI.runSequence(roleHeader, settings.playerRole, [
         {
-          label: 'กำลังรีเซ็ตแผนที่ MacMillan Foundry (7 Generators • 9 Hooks • 11 Pallets)...',
+          label: 'กำลังรีเซ็ตแผนที่ Blackforge Foundry (7 Generators • 9 Hooks • 11 Pallets)...',
           targetPct: 32,
           delayMs: 260,
           work: () => {
@@ -639,7 +639,7 @@ export class Game {
     try {
       await this.loadingUI.runSequence(header, payload.localRole, [
         {
-          label: `เชื่อมต่อห้องออนไลน์ ${payload.roomCode} และซิงก์แผนที่ MacMillan Foundry...`,
+          label: `เชื่อมต่อห้องออนไลน์ ${payload.roomCode} และซิงก์แผนที่ Blackforge Foundry...`,
           targetPct: 55,
           delayMs: 140,
         },
@@ -906,7 +906,7 @@ export class Game {
     this.hud.showToast(
       nextRole === 'survivor'
         ? 'สลับเป็นฝั่ง Survivor (TPS Orbit)'
-        : 'สลับเป็นฝั่ง Killer: The Trapper (FPS + Red Stain)',
+        : 'สลับเป็นฝั่ง Killer: The Ironjaw (FPS + Red Stain)',
     );
   }
 

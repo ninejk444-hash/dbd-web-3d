@@ -105,10 +105,12 @@ export const DBD_MENU_ICONS = {
     <path d="M31 17l11 14M42 17L31 31" stroke="#ef4444" stroke-width="3" stroke-linecap="square"/>
   `),
 
-  // Iconic DBD 5-Tally Scratch Mark Logo
+  // Original Ashes Before Dawn Emblem (Crescent Eclipse + Forged Crimson Flame)
   tally5: svg(`
-    <path d="M9 8l1.2 31M17.5 6l.8 34M26.5 7l-.4 33M35.5 9l-1 30" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/>
-    <path d="M4 20l40 12" stroke="#dc2626" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M27.5 6C17 6.8 9 15.2 9 25.5 9 35.8 17.4 43 27.5 43c3.8 0 7.4-1.2 10.3-3.3-5.2.9-10.6-1-14-5.2-4.2-5.2-3.8-13 .9-18.1 3-3.2 7.2-4.8 11.4-4.2C33.5 8.1 30.7 6 27.5 6z" fill="currentColor" opacity="0.92"/>
+    <path d="M29 13c3.5 5 8 8.8 8 15.2a8.2 8.2 0 11-16.4 0c0-3.6 1.8-6.6 4.2-9-.3 2.8 1.2 4.6 2.5 5.2-.4-3.6.3-7.6 1.7-11.4z" fill="#dc2626"/>
+    <circle cx="36" cy="12" r="2" fill="#f59e0b"/>
+    <circle cx="40" cy="18" r="1.4" fill="#ef4444"/>
   `, 'dbd-tally-svg'),
 
   // DBD Bloodpoints Crimson Triangle
@@ -458,7 +460,7 @@ export function renderGradeCrestSvg(grade: GradeInfo): string {
     Bronze: { bg: '#2e1b13', rim: '#c47b47', glow: 'rgba(196,123,71,0.45)' },
     Silver: { bg: '#20262e', rim: '#cfd8e3', glow: 'rgba(207,216,227,0.45)' },
     Gold: { bg: '#30240c', rim: '#eab308', glow: 'rgba(234,179,8,0.5)' },
-    Iridescent: { bg: '#360b1c', rim: '#f43f5e', glow: 'rgba(244,63,94,0.65)' },
+    Crimson: { bg: '#360b1c', rim: '#f43f5e', glow: 'rgba(244,63,94,0.65)' },
   };
   const c = tierColors[grade.tierName];
   return `

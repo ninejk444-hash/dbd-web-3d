@@ -22,10 +22,10 @@ const VALID_ITEMS: SurvivorItemId[] = ['none', 'medkit', 'flashlight', 'toolbox'
 const VALID_DIFFS: BotDifficulty[] = ['easy', 'normal', 'hard'];
 
 const DEFAULT_SURVIVOR_ROSTER = [
-  { name: 'Dwight', color: 0x3b5370 },
-  { name: 'Meg', color: 0x7c3238 },
-  { name: 'Claudette', color: 0x395c44 },
-  { name: 'Jake', color: 0x6f5830 },
+  { name: 'Ethan', color: 0x3b5370 },
+  { name: 'Sora', color: 0x7c3238 },
+  { name: 'Nadia', color: 0x395c44 },
+  { name: 'Lucas', color: 0x6f5830 },
 ];
 
 export interface ConnectedClient {
@@ -691,7 +691,7 @@ export class RoomManager {
   private appendSystemChat(room: GameRoom, text: string): void {
     room.chat.push({
       id: room.nextChatId++,
-      senderName: 'The Entity',
+      senderName: 'The Eclipse',
       senderRole: 'system',
       text,
       timestamp: Date.now(),

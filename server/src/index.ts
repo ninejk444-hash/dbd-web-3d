@@ -145,7 +145,7 @@ const httpServer = http.createServer((req, res) => {
     res.end(
       JSON.stringify({
         ok: true,
-        service: 'dbd-web3d-authoritative-server',
+        service: 'ashes-before-dawn-server',
         phase: 9,
         protocolVersion: NET_PROTOCOL_VERSION,
         servesStaticClient: HAS_BUILT_CLIENT,
@@ -269,13 +269,13 @@ const idleCleanupTimer = setInterval(() => {
 }, 60_000);
 
 httpServer.listen(PORT, HOST, () => {
-  console.log(`[DBD Server] Authoritative 4v1 Multiplayer Server listening on http://${HOST}:${PORT}`);
-  console.log(`[DBD Server] WebSocket endpoint: ws://${HOST}:${PORT}/ws`);
-  console.log(`[DBD Server] Health endpoint: http://127.0.0.1:${PORT}/health`);
+  console.log(`[Ashes Before Dawn] Authoritative 4v1 Multiplayer Server listening on http://${HOST}:${PORT}`);
+  console.log(`[Ashes Before Dawn] WebSocket endpoint: ws://${HOST}:${PORT}/ws`);
+  console.log(`[Ashes Before Dawn] Health endpoint: http://127.0.0.1:${PORT}/health`);
   if (HAS_BUILT_CLIENT) {
-    console.log(`[DBD Server] Serving built web client from ${DIST_DIR}`);
+    console.log(`[Ashes Before Dawn] Serving built web client from ${DIST_DIR}`);
   } else {
-    console.log(`[DBD Server] No dist/ build found — running in API/WebSocket-only mode (run "npm run build" for unified hosting)`);
+    console.log(`[Ashes Before Dawn] No dist/ build found — running in API/WebSocket-only mode (run "npm run build" for unified hosting)`);
   }
 });
 
@@ -306,8 +306,8 @@ function shutdown(): void {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 process.on('uncaughtException', (err) => {
-  console.error('[DBD Server] Uncaught exception:', err);
+  console.error('[Ashes Before Dawn] Uncaught exception:', err);
 });
 process.on('unhandledRejection', (reason) => {
-  console.error('[DBD Server] Unhandled rejection:', reason);
+  console.error('[Ashes Before Dawn] Unhandled rejection:', reason);
 });

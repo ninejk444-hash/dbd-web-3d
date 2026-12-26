@@ -219,7 +219,7 @@ export class ServerTrialSimulation {
         g.corruptTimer = corruptSec;
       }
       this.corruptRemaining = corruptSec;
-      this.emitToastAll(`🕸️ Corrupt Intervention ทำงาน! The Entity ล็อก 3 Generator ไกลสุดนาน ${corruptSec} วิ`, 3.8);
+      this.emitToastAll(`🕸️ Eclipse Seal ทำงาน! The Eclipse ล็อก 3 Generator ไกลสุดนาน ${corruptSec} วิ`, 3.8);
     }
   }
 
@@ -702,9 +702,9 @@ export class ServerTrialSimulation {
     if (!actor.hasPerk('dead_hard')) return;
     if (actor.health !== 'injured' || actor.stance !== 'sprint' || actor.exhaustedTimer > 0 || actor.isBusy()) {
       if (actor.exhaustedTimer > 0) {
-        this.emitToastTo(actor, `⏳ Dead Hard ยังติดสถานะ Exhausted (${Math.ceil(actor.exhaustedTimer)} วิ)`, 1.6);
+        this.emitToastTo(actor, `⏳ Last Stand ยังติดสถานะ Exhausted (${Math.ceil(actor.exhaustedTimer)} วิ)`, 1.6);
       } else if (actor.health !== 'injured') {
-        this.emitToastTo(actor, '🛡️ Dead Hard ใช้ได้เฉพาะขณะบาดเจ็บ (Injured) และกำลังวิ่งเท่านั้น', 1.8);
+        this.emitToastTo(actor, '🛡️ Last Stand ใช้ได้เฉพาะขณะบาดเจ็บ (Injured) และกำลังวิ่งเท่านั้น', 1.8);
       }
       return;
     }
@@ -712,7 +712,7 @@ export class ServerTrialSimulation {
     actor.enduranceTimer = 0.55;
     actor.exhaustedTimer = this.getExhaustedDuration(actor, 'dead_hard');
     this.emitToClient(actor.ownerClientId, { type: 'sfx', kind: 'dead_hard' });
-    this.emitToastTo(actor, '🛡️ DEAD HARD! สถานะ Endurance 0.55 วิ — รับการฟันแทนการล้ม!', 1.8);
+    this.emitToastTo(actor, '🛡️ LAST STAND! สถานะ Endurance 0.55 วิ — รับการฟันแทนการล้ม!', 1.8);
   }
 
   private handleSkillCheckOutcome(
@@ -769,14 +769,14 @@ export class ServerTrialSimulation {
     } else if (kind === 'struggle' && actor.health === 'hooked' && actor.sacrificeTimer <= 0) {
       if (outcome === 'good' || outcome === 'great') {
         this.emitToAll({ type: 'entity_claw_impulse', actorId: actor.id, isStab: false });
-        this.awardBP(actor, 'survival', outcome === 'great' ? 150 : 100, 'Struggle ดันกรงเล็บ The Entity');
+        this.awardBP(actor, 'survival', outcome === 'great' ? 150 : 100, 'Struggle ดันกรงเล็บ The Eclipse');
       } else {
         actor.hookStageTimer = Math.max(0, actor.hookStageTimer - 8);
         this.emitToAll({ type: 'entity_claw_impulse', actorId: actor.id, isStab: true });
         this.emitToAll({ type: 'sfx', kind: 'entity_stab', x: actor.position.x, y: 2.2, z: actor.position.z });
         this.emitToAll({ type: 'sfx', kind: 'scream', x: actor.position.x, y: 2.2, z: actor.position.z, atten: 0.85, flag: false });
         this.emitToAll({ type: 'blood_spray', x: actor.position.x, y: 2.1, z: actor.position.z, count: 12 });
-        this.emitToastTo(actor, '🕷️ พลาด Struggle! กรงเล็บของ The Entity แทงลงมา (-8 วินาที)', 1.9);
+        this.emitToastTo(actor, '🕷️ พลาด Struggle! กรงเล็บแห่ง The Eclipse แทงลงมา (-8 วินาที)', 1.9);
       }
     }
   }
@@ -954,7 +954,7 @@ export class ServerTrialSimulation {
         if (this.corruptRemaining > 0) this.unblockCorruptGenerators();
         this.emitToAll({ type: 'sfx', kind: 'scream', x: surv.position.x, y: 1.4, z: surv.position.z, atten: 1, flag: false });
         this.awardBP(actor, 'hunter', 600, 'ดึงเหยื่อจากกับดัก (Trap Grab)');
-        this.emitToastAll(`🪤😱 The Trapper ยก ${surv.name} ออกจากกับดักหมีขึ้นบ่าทันที!`, 2.8);
+        this.emitToastAll(`🪤😱 The Ironjaw ยก ${surv.name} ออกจากกับดักเหล็กขึ้นบ่าทันที!`, 2.8);
       }
     }
   }
@@ -991,7 +991,7 @@ export class ServerTrialSimulation {
         this.bbqAuraTimer = bbqDur;
         this.emitToastTo(
           this.killer,
-          `🌶️ Barbecue & Chilli ตรวจพบ Survivor ไกลกว่า 28m จำนวน ${this.bbqRevealIds.size} คน (${bbqDur} วิ)!`,
+          `🌶️ Hunter's Mark ตรวจพบ Survivor ไกลกว่า 28m จำนวน ${this.bbqRevealIds.size} คน (${bbqDur} วิ)!`,
           2.6,
         );
       }
@@ -1017,7 +1017,7 @@ export class ServerTrialSimulation {
     this.emitLoudNoise(hook.position.x, 2.4, hook.position.z, `${surv.name} ถูกแขวนบนตะขอ (Stage ${surv.hookStages})!`, true);
     this.emitToastAll(
       surv.hookStages === 2
-        ? `🕷️ ${surv.name} ถูกแขวนครั้งที่ 2 (Stage 2) — The Entity ปรากฏตัวเหนือตะขอ!`
+        ? `🕷️ ${surv.name} ถูกแขวนครั้งที่ 2 (Stage 2) — The Eclipse ปรากฏตัวเหนือตะขอ!`
         : `🪝 ${surv.name} ถูกแขวนบนตะขอ (Stage 1/3)`,
       3.0,
     );
@@ -1046,12 +1046,12 @@ export class ServerTrialSimulation {
     if (!fromThirdHook) {
       this.emitToAll({ type: 'sfx', kind: 'scream', x: sx, y: 2.3, z: sz, atten: 1, flag: true });
     }
-    this.awardBP(this.killer, 'sacrifice', 1000, 'สังเวยแด่ The Entity');
-    this.emitLoudNoise(sx, 2.6, sz, `${surv.name} กำลังถูก The Entity สังเวย!`, true);
+    this.awardBP(this.killer, 'sacrifice', 1000, 'สังเวยแด่ The Eclipse');
+    this.emitLoudNoise(sx, 2.6, sz, `${surv.name} กำลังถูก The Eclipse สังเวย!`, true);
     this.emitToastAll(
       fromThirdHook
-        ? `💀 ${surv.name} ครบ Hook Stage 3 — The Entity ดึงร่างขึ้นสู่ท้องฟ้า!`
-        : `💀 ${surv.name} หมดเวลาบนตะขอ — The Entity ดึงร่างสังเวยขึ้นสู่ท้องฟ้า!`,
+        ? `💀 ${surv.name} ครบ Hook Stage 3 — The Eclipse ดึงร่างขึ้นสู่ท้องฟ้า!`
+        : `💀 ${surv.name} หมดเวลาบนตะขอ — The Eclipse ดึงร่างสังเวยขึ้นสู่ท้องฟ้า!`,
       3.6,
     );
   }
@@ -1155,7 +1155,7 @@ export class ServerTrialSimulation {
             this.emitToAll({ type: 'sfx', kind: 'hook_strain', x: surv.position.x, y: 2.2, z: surv.position.z, flag: true });
             this.emitToAll({ type: 'sfx', kind: 'scream', x: surv.position.x, y: 2.2, z: surv.position.z, atten: 0.8, flag: false });
             this.emitToAll({ type: 'blood_spray', x: surv.position.x, y: 2.1, z: surv.position.z, count: 10 });
-            this.emitToastTo(surv, '🩸 ดึงตัวเองหลุดไม่สำเร็จ! (-20 วินาที — ระวังเข้าสู่ระยะ The Entity)', 2.4);
+            this.emitToastTo(surv, '🩸 ดึงตัวเองหลุดไม่สำเร็จ! (-20 วินาที — ระวังเข้าสู่ระยะ The Eclipse)', 2.4);
           }
         } else {
           surv.hookAttemptProgress = Math.max(0, surv.hookAttemptProgress - dt * 2.5);
@@ -1174,8 +1174,8 @@ export class ServerTrialSimulation {
           this.emitToAll({ type: 'sfx', kind: 'entity_stage2', x: surv.position.x, y: 2.3, z: surv.position.z });
           this.emitToAll({ type: 'sfx', kind: 'scream', x: surv.position.x, y: 2.2, z: surv.position.z, atten: 0.9, flag: false });
           this.emitToAll({ type: 'blood_spray', x: surv.position.x, y: 2.15, z: surv.position.z, count: 12 });
-          this.awardBP(this.killer, 'sacrifice', 300, 'The Entity ปรากฏตัว (Stage 2)');
-          this.emitToastAll(`🕷️ THE ENTITY ปรากฏตัว! ${surv.name} เข้าสู่ Hook Stage 2 — กด [Space] สู้กรงเล็บ!`, 3.0);
+          this.awardBP(this.killer, 'sacrifice', 300, 'The Eclipse ปรากฏตัว (Stage 2)');
+          this.emitToastAll(`🕷️ THE ECLIPSE ปรากฏตัว! ${surv.name} เข้าสู่ Hook Stage 2 — กด [Space] สู้กรงเล็บ!`, 3.0);
         } else {
           this.beginEntitySacrificeAscension(surv, hook, false);
         }
@@ -1243,7 +1243,7 @@ export class ServerTrialSimulation {
             surv.trappedInId = null;
             surv.hitSpeedBoostTimer = 0.9;
             this.emitToAll({ type: 'sfx', kind: 'bear_trap_set', x: trap.position.x, y: 0.3, z: trap.position.z, atten: 0.9 });
-            this.awardBP(surv, 'survival', 400, 'หลุดจากกับดักหมี');
+            this.awardBP(surv, 'survival', 400, 'หลุดจากกับดักเหล็ก');
             this.emitToastAll(`🔓 ${surv.name} แงะตัวเองหลุดจากกับดักหมีสำเร็จ!`, 2.4);
           }
         }
@@ -1361,7 +1361,7 @@ export class ServerTrialSimulation {
         surv.exhaustedTimer = this.getExhaustedDuration(surv, 'sprint_burst');
         speed = GAME_CONFIG.SURVIVOR_HIT_BOOST_SPEED;
         this.emitToClient(surv.ownerClientId, { type: 'sfx', kind: 'sprint_burst' });
-        this.emitToastTo(surv, '⚡ SPRINT BURST! ความเร็ว 150% นาน 3 วินาที', 1.8);
+        this.emitToastTo(surv, '⚡ ADRENALINE SURGE! ความเร็ว 150% นาน 3 วินาที', 1.8);
       } else {
         speed = GAME_CONFIG.SURVIVOR_SPRINT_SPEED;
       }
@@ -1427,9 +1427,9 @@ export class ServerTrialSimulation {
           this.emitToAll({ type: 'sfx', kind: 'scream', x: trap.position.x, y: 1.4, z: trap.position.z, flag: false });
           this.emitToAll({ type: 'blood_pool', x: trap.position.x, z: trap.position.z });
           this.emitToAll({ type: 'blood_spray', x: trap.position.x, y: 0.45, z: trap.position.z, count: 16 });
-          this.awardBP(this.killer, 'deviousness', 1000, 'เหยื่อเหยียบกับดักหมี (Trap Catch)');
+          this.awardBP(this.killer, 'deviousness', 1000, 'เหยื่อเหยียบกับดักเหล็ก (Trap Catch)');
           this.emitLoudNoise(trap.position.x, 1.5, trap.position.z, `${surv.name} เหยียบกับดักหมี!`, true);
-          this.emitToastAll(`🪤 SNAP! ${surv.name} เหยียบกับดักหมีของ The Trapper!`, 3.0);
+          this.emitToastAll(`🪤 SNAP! ${surv.name} เหยียบกับดักเหล็กของ The Ironjaw!`, 3.0);
           return;
         }
       }
@@ -1483,7 +1483,7 @@ export class ServerTrialSimulation {
             trap.escapeProgress = 0;
             ally.trappedInId = null;
             this.emitToAll({ type: 'sfx', kind: 'bear_trap_set', x: trap.position.x, y: 0.3, z: trap.position.z, atten: 0.9 });
-            this.awardBP(surv, 'altruism', 500, 'ช่วยเพื่อนออกจากกับดักหมี');
+            this.awardBP(surv, 'altruism', 500, 'ช่วยเพื่อนออกจากกับดักเหล็ก');
             this.emitToastAll(`🤝 ${surv.name} แงะกับดักหมีช่วย ${ally.name} สำเร็จ!`, 2.6);
           }
           return true;
@@ -1505,7 +1505,7 @@ export class ServerTrialSimulation {
           trap.state = 'disarmed';
           trap.disarmProgress = 0;
           this.emitToAll({ type: 'sfx', kind: 'bear_trap_set', x: trap.position.x, y: 0.3, z: trap.position.z, atten: 0.9 });
-          this.awardBP(surv, 'boldness', 300, 'ปลดชนวนกับดักหมี (Disarm)');
+          this.awardBP(surv, 'boldness', 300, 'ปลดชนวนกับดักเหล็ก (Disarm)');
           this.emitLoudNoise(trap.position.x, 0.9, trap.position.z, 'กับดักหมีถูกปลดชนวน!', false);
           this.emitToastSurvivors(`🔧 ${surv.name} ปลดชนวนกับดักหมีสำเร็จ!`, 2.4);
         }
@@ -1871,7 +1871,7 @@ export class ServerTrialSimulation {
         if (count >= GAME_CONFIG.WINDOW_MAX_CHASE_VAULTS) {
           win.state = 'blocked';
           win.blockedTimer = GAME_CONFIG.WINDOW_BLOCK_DURATION;
-          this.emitToastAll('🕸️ The Entity ล็อกหน้าต่างชั่วคราว (กระโดดซ้ำครบ 3 ครั้งระหว่างไล่ล่า)', 2.5);
+          this.emitToastAll('🕸️ The Eclipse ล็อกหน้าต่างชั่วคราว (กระโดดซ้ำครบ 3 ครั้งระหว่างไล่ล่า)', 2.5);
         }
       }
       if (isFast) {
@@ -1997,7 +1997,7 @@ export class ServerTrialSimulation {
         actor.sprintBoostTimer = 3.0;
         actor.exhaustedTimer = this.getExhaustedDuration(actor, 'lithe');
         this.emitToClient(actor.ownerClientId, { type: 'sfx', kind: 'sprint_burst' });
-        this.emitToastTo(actor, '💨 LITHE! ความเร็ว 150% หลังกระโดดข้ามสิ่งกีดขวาง 3 วิ', 2.0);
+        this.emitToastTo(actor, '💨 FLEETFOOT! ความเร็ว 150% หลังกระโดดข้ามสิ่งกีดขวาง 3 วิ', 2.0);
       }
     }
   }
@@ -2087,7 +2087,7 @@ export class ServerTrialSimulation {
               carriedTrap.escapeProgress = 0;
               killer.trapsCarried = Math.max(0, killer.trapsCarried - 1);
               this.emitToAll({ type: 'sfx', kind: 'bear_trap_set', x: snapped.x, y: 0.25, z: snapped.z });
-              this.awardBP(killer, 'deviousness', 100, 'วางกับดักหมี (Bear Trap)');
+              this.awardBP(killer, 'deviousness', 100, 'วางกับดักเหล็ก (Jaw Snare)');
               this.emitToastTo(killer, `🪤 วางกับดักหมีพร้อมใช้งานแล้ว! (เหลือในมือ ${killer.trapsCarried}/2)`, 2.0);
             }
           }
@@ -2146,10 +2146,10 @@ export class ServerTrialSimulation {
             killer.cloakChannelTarget = null;
             if (!killer.isCloaked) {
               killer.uncloakBoostTimer = 1.25;
-              this.awardBP(killer, 'deviousness', 150, 'Wailing Bell ปรากฏตัว');
+              this.awardBP(killer, 'deviousness', 150, 'Hollow Bell ปรากฏตัว');
               this.emitToastTo(killer, '🔔 ปรากฏตัวแล้ว! รับสปีดพุ่งโจมตีชั่วคราว (6.4 m/s)!', 2.0);
             } else {
-              this.awardBP(killer, 'deviousness', 100, 'Wailing Bell ล่องหน');
+              this.awardBP(killer, 'deviousness', 100, 'Hollow Bell ล่องหน');
               this.emitToastTo(killer, '👻 ล่องหนแล้ว (Cloaked) — ความเร็ว 6.0 m/s, ไร้ Terror Radius และ Red Stain!', 2.2);
             }
           }
@@ -2686,13 +2686,13 @@ export class ServerTrialSimulation {
               gen.progress = Math.max(0, gen.progress - joltPct);
               gen.regressing = true;
               this.emitToAll({ type: 'gen_sparks', x: gen.position.x, y: 1.35, z: gen.position.z, count: 20, explosion: true });
-              this.emitLoudNoise(gen.position.x, 1.8, gen.position.z, 'Jolt ระเบิด Generator!', true);
+              this.emitLoudNoise(gen.position.x, 1.8, gen.position.z, 'Overload ระเบิด Generator!', true);
               exploded++;
             }
           }
           if (exploded > 0) {
             this.emitToAll({ type: 'sfx', kind: 'explosion', x: surv.position.x, y: 1.4, z: surv.position.z, atten: 0.75 });
-            this.emitToastAll(`💥 JOLT ทำงาน! Generator รอบข้าง ${exploded} เครื่องระเบิดและถดถอย (-${Math.round(joltPct * 100)}%)`, 2.8);
+            this.emitToastAll(`💥 OVERLOAD ทำงาน! Generator รอบข้าง ${exploded} เครื่องระเบิดและถดถอย (-${Math.round(joltPct * 100)}%)`, 2.8);
           }
         }
       }
@@ -2742,8 +2742,8 @@ export class ServerTrialSimulation {
         this.emitToastTo(
           this.killer,
           allFiveDone
-            ? `👁️‍🗨️ Bitter Murmur: เปิดเผย Aura ของผู้รอดชีวิตทุกคนทั้งแผนที่ ${dur} วินาที!`
-            : `👁️‍🗨️ Bitter Murmur: ตรวจพบ Survivor ใกล้ ${gen.labelTh} นาน ${dur} วินาที!`,
+            ? `👁️‍🗨️ Dark Echo: เปิดเผย Aura ของผู้รอดชีวิตทุกคนทั้งแผนที่ ${dur} วินาที!`
+            : `👁️‍🗨️ Dark Echo: ตรวจพบ Survivor ใกล้ ${gen.labelTh} นาน ${dur} วินาที!`,
           2.6,
         );
       }
@@ -2776,7 +2776,7 @@ export class ServerTrialSimulation {
     this.emitToAll({ type: 'sfx', kind: 'gate_powered' });
     this.emitLoudNoise(gate.switchPosition.x, 3.2, gate.switchPosition.z, `${gate.labelTh} เปิดออกแล้ว!`, true);
     this.triggerEndgameCollapse(
-      `🔥 ${gate.labelTh} เปิดออกแล้ว! เริ่มนับถอยหลัง Endgame Collapse 2 นาที — รีบหลบหนีก่อน The Entity สังเวย!`,
+      `🔥 ${gate.labelTh} เปิดออกแล้ว! เริ่มนับถอยหลัง Dawn Collapse 2 นาที — รีบหลบหนีก่อน The Eclipse สังเวย!`,
     );
   }
 
@@ -2816,7 +2816,7 @@ export class ServerTrialSimulation {
     this.emitLoudNoise(this.activeHatch.position.x, 1.5, this.activeHatch.position.z, 'Killer ปิด Hatch แล้ว!', true);
     this.powerExitGates();
     this.triggerEndgameCollapse(
-      '🔒 Killer เหยียบปิด Hatch แล้ว! ประตู Exit Gate เปิดไฟพร้อมใช้งาน และเริ่ม Endgame Collapse 2 นาที!',
+      '🔒 Killer เหยียบปิด Hatch แล้ว! ประตู Exit Gate เปิดไฟพร้อมใช้งาน และเริ่ม Dawn Collapse 2 นาที!',
     );
   }
 
@@ -2854,7 +2854,7 @@ export class ServerTrialSimulation {
       this.corruptRemaining = Math.max(0, this.corruptRemaining - dt);
       if (this.corruptRemaining <= 0) {
         this.unblockCorruptGenerators();
-        this.emitToastAll('🕸️ Corrupt Intervention หมดเวลาแล้ว — Generator ทุกเครื่องปลดล็อก!', 2.4);
+        this.emitToastAll('🕸️ Eclipse Seal หมดเวลาแล้ว — Generator ทุกเครื่องปลดล็อก!', 2.4);
       }
     }
     if (this.bbqAuraTimer > 0) {
@@ -2957,9 +2957,9 @@ export class ServerTrialSimulation {
         this.killer.carryingSurvivorId = null;
         this.egcKills += victims;
         if (victims > 0) {
-          this.awardBP(this.killer, 'sacrifice', victims * 750, 'The Entity สังเวยช่วง Endgame');
+          this.awardBP(this.killer, 'sacrifice', victims * 750, 'The Eclipse สังเวยช่วง Dawn Collapse');
           this.emitToAll({ type: 'sfx', kind: 'entity_roar' });
-          this.emitToastAll(`🔥 หมดเวลา Endgame Collapse! The Entity สังเวยผู้ที่เหลือ ${victims} คน!`, 4.2);
+          this.emitToastAll(`🔥 หมดเวลา Dawn Collapse! The Eclipse สังเวยผู้ที่เหลือ ${victims} คน!`, 4.2);
         }
       }
     }
@@ -2994,14 +2994,14 @@ export class ServerTrialSimulation {
             if (surv.health === 'healthy') {
               surv.health = 'injured';
               surv.hitSpeedBoostTimer = GAME_CONFIG.SURVIVOR_HIT_BOOST_DURATION;
-              this.emitToastAll(`🪓🩸 ขวานของ The Huntress ปักเข้าที่ ${surv.name} (บาดเจ็บ)!`, 2.4);
+              this.emitToastAll(`🪓🩸 ขวานของ The Woodsman ปักเข้าที่ ${surv.name} (บาดเจ็บ)!`, 2.4);
             } else {
               surv.health = 'dying';
               surv.recoverProgress = 0;
               surv.healProgress = 0;
               surv.selfHealProgress = 0;
               if (this.corruptRemaining > 0) this.unblockCorruptGenerators();
-              this.emitToastAll(`🪓💥 ขวานระยะไกลของ The Huntress ฟัน ${surv.name} ล้มลง!`, 2.8);
+              this.emitToastAll(`🪓💥 ขวานระยะไกลของ The Woodsman ฟัน ${surv.name} ล้มลง!`, 2.8);
             }
           }
           break;
@@ -3153,8 +3153,8 @@ export class ServerTrialSimulation {
       }
       if (actor.health === 'hooked') {
         if (actor.sacrificeTimer > 0) {
-          actor.promptTitle = '💀 THE ENTITY กำลังสังเวย...';
-          actor.promptSub = 'ความตายไม่ใช่ทางหลบหนี (Death Is Not An Escape)';
+          actor.promptTitle = '💀 THE ECLIPSE กำลังสังเวย...';
+          actor.promptSub = 'แสงแรกไม่เคยมาถึง (Claimed By The Eclipse)';
           return;
         }
         if (actor.antiCampProgress >= 1) {
@@ -3165,7 +3165,7 @@ export class ServerTrialSimulation {
         actor.promptTitle = `ถูกแขวนบนตะขอ (Hook Stage ${actor.hookStages}/3)`;
         actor.promptSub =
           actor.hookStages === 2
-            ? 'กด [Space] ให้ตรงจังหวะ Struggle Skill Check เพื่อดันกรงเล็บ The Entity!'
+            ? 'กด [Space] ให้ตรงจังหวะ Struggle Skill Check เพื่อดันกรงเล็บ The Eclipse!'
             : 'รอเพื่อนมาช่วย (มองเห็นออร่าเพื่อนทั้งแผนที่) • หรือกด [E / คลิกซ้าย] ค้าง พยายามหลุด (4%)';
         return;
       }
@@ -3238,8 +3238,8 @@ export class ServerTrialSimulation {
         if (gen.state === 'completed') continue;
         if (Math.hypot(actor.position.x - gen.position.x, actor.position.z - gen.position.z) <= 2.3) {
           if (gen.state === 'blocked') {
-            actor.promptTitle = `🕸️ ${gen.labelTh} (ถูก The Entity ล็อก!)`;
-            actor.promptSub = `Corrupt Intervention เหลือเวลาอีก ${Math.ceil(this.corruptRemaining)} วินาที`;
+            actor.promptTitle = `🕸️ ${gen.labelTh} (ถูก The Eclipse ล็อก!)`;
+            actor.promptSub = `Eclipse Seal เหลือเวลาอีก ${Math.ceil(this.corruptRemaining)} วินาที`;
             return;
           }
           actor.promptTitle = `${gen.labelTh} (${Math.round(gen.progress * 100)}%)`;
@@ -3286,7 +3286,7 @@ export class ServerTrialSimulation {
       for (const win of this.map.windows) {
         if (Math.hypot(actor.position.x - win.position.x, actor.position.z - win.position.z) <= 1.75) {
           actor.promptTitle = win.labelTh;
-          actor.promptSub = win.state === 'blocked' ? 'ถูก The Entity ล็อกชั่วคราว!' : 'กด [Space] เพื่อกระโดดข้ามหน้าต่าง (Vault)';
+          actor.promptSub = win.state === 'blocked' ? 'ถูก The Eclipse ล็อกชั่วคราว!' : 'กด [Space] เพื่อกระโดดข้ามหน้าต่าง (Vault)';
           return;
         }
       }
@@ -3318,7 +3318,7 @@ export class ServerTrialSimulation {
           GAME_CONFIG.HATCH_INTERACT_RANGE + 0.15
       ) {
         actor.promptTitle = 'ช่องทางหลบหนีพิเศษ (The Hatch — เปิดอยู่)';
-        actor.promptSub = 'กด [E / Space] เหยียบปิด Hatch และเริ่ม Endgame Collapse ทันที!';
+        actor.promptSub = 'กด [E / Space] เหยียบปิด Hatch และเริ่ม Dawn Collapse ทันที!';
         return;
       }
       if (actor.carryingSurvivorId) {
@@ -3427,7 +3427,7 @@ export class ServerTrialSimulation {
               ? 'สังเวยสำเร็จ! (RUTHLESS KILLER)'
               : sacrificedCount === 2
                 ? 'เสมอภาค (BRUTAL KILLER)'
-                : 'เหยื่อหลบหนีไปได้ (ENTITY DISPLEASED)';
+                : 'เหยื่อหลบหนีไปได้ (ECLIPSE DISPLEASED)';
         outcomeSubtitleTh = `โหมดออนไลน์ 4v1 • สังเวยได้ ${sacrificedCount} / 4 คน • หลบหนี ${escapedCount} คน`;
       }
 

@@ -43,7 +43,7 @@ export const TUTORIAL_DRILLS: ReadonlyArray<TutorialDrillDef> = [
     titleTh: 'ศิลปะการ Looping: หน้าต่าง, Pallet Stun และการใช้ Perk/ไอเทม',
     role: 'survivor',
     icon: '🟡',
-    descTh: 'ฝึกวิ่งวนสิ่งกีดขวางรับมือ Killer โดยตรง กระโดดข้ามหน้าต่าง ทิ้ง Pallet ขวางทาง และใช้ไอเทมหรือ Dead Hard ในจังหวะสำคัญ',
+    descTh: 'ฝึกวิ่งวนสิ่งกีดขวางรับมือ Killer โดยตรง กระโดดข้ามหน้าต่าง ทิ้ง Pallet ขวางทาง และใช้ไอเทมหรือ Last Stand ในจังหวะสำคัญ',
     bpReward: 7500,
     steps: [
       { id: 'vault_window', labelTh: 'กด [Space] กระโดดข้ามหน้าต่าง (Window Vault) 2 ครั้ง', target: 2 },

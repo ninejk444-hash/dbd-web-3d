@@ -1,9 +1,9 @@
 {
-  "name": "dbd-web-3d",
+  "name": "ashes-before-dawn",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Dead by Daylight — Web 3D Asymmetrical Horror Survival Game (Three.js + TypeScript + Authoritative 4v1 Server)",
+  "description": "Ashes Before Dawn — Web 3D Asymmetrical 4v1 Survival Horror Game (Three.js + TypeScript + Authoritative Server)",
   "engines": {
     "node": ">=20.0.0"
   },
