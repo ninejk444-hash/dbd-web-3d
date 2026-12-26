@@ -85,6 +85,7 @@ export interface MatchStartPayload {
   matchId: string;
   roomCode: string;
   mapId?: MapId;
+  mapSeed?: number;
   killerId: KillerId;
   genRepairSeconds: 60 | 90;
   difficulty: BotDifficulty;

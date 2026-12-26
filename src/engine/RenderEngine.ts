@@ -131,7 +131,7 @@ export class RenderEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMappingExposure = 1.24;
     container.appendChild(this.renderer.domElement);
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
@@ -140,11 +140,11 @@ export class RenderEngine {
     // 1. Procedural Moonlight IBL Environment Map for realistic PBR reflections on skin, metal & wet ground
     this.setupNightEnvironmentIBL();
 
-    // 2. Key Moonlight + Cold Sky Fill + Subtle Back Rim Light
-    this.hemiLight = new THREE.HemisphereLight(0x5578a8, 0x1e2420, 0.85);
+    // 2. Key Moonlight + Cold Sky Fill + Subtle Back Rim Light (balanced horror clarity!)
+    this.hemiLight = new THREE.HemisphereLight(0x5578a8, 0x1e2420, 0.96);
     this.scene.add(this.hemiLight);
 
-    this.moonLight = new THREE.DirectionalLight(0x9bc2f2, 1.55);
+    this.moonLight = new THREE.DirectionalLight(0x9bc2f2, 1.68);
     this.moonLight.position.set(36, 52, -28);
     this.moonLight.castShadow = true;
     this.moonLight.shadow.mapSize.width = 2048;
@@ -161,7 +161,7 @@ export class RenderEngine {
     this.scene.add(this.moonLight);
 
     // Subtle warm distant rim light so silhouettes pop in the dark
-    this.rimLight = new THREE.DirectionalLight(0x475c7a, 0.45);
+    this.rimLight = new THREE.DirectionalLight(0x475c7a, 0.56);
     this.rimLight.position.set(-40, 24, 38);
     this.scene.add(this.rimLight);
 

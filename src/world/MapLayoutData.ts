@@ -1,5 +1,10 @@
 import { GAME_CONFIG, type MapId } from '../core/GameConfig';
 import type { MapZone } from '../core/Types';
+import {
+  type DynamicSpawnsBlueprint,
+  type PalletChoiceOption,
+  resolveDynamicMapLayout,
+} from './DynamicMapSpawner';
 
 export type WallMaterialKind = 'brick' | 'metal' | 'wood' | 'plaster' | 'stone';
 
@@ -142,6 +147,7 @@ export interface MapLayoutBlueprint {
   survivorSpawns: Array<[number, number]>;
   killerSpawn: [number, number];
   trapperMapTrapSpots: Array<[number, number]>;
+  dynamicSpawns?: DynamicSpawnsBlueprint;
 }
 
 const half = GAME_CONFIG.MAP_HALF_SIZE;
@@ -191,50 +197,46 @@ function makePerimeterWalls(
   return out;
 }
 
-function makeFillerCrates(pallets: Array<{ x: number; z: number; rotY: number }>): CrateBlueprint[] {
-  const out: CrateBlueprint[] = [];
-  for (const lp of pallets) {
-    const offset = 2.05;
-    const dx = Math.cos(lp.rotY) * offset;
-    const dz = -Math.sin(lp.rotY) * offset;
-    out.push(
-      { cx: lp.x - dx, cz: lp.z - dz, w: 1.9, h: 1.9, d: 2.2 },
-      { cx: lp.x + dx, cz: lp.z + dz, w: 1.9, h: 1.9, d: 2.2 },
-    );
-  }
-  return out;
+function makePalletPairOption(
+  label: string,
+  x: number,
+  z: number,
+  rotY: number,
+): PalletChoiceOption {
+  const offset = 2.05;
+  const dx = Math.cos(rotY) * offset;
+  const dz = -Math.sin(rotY) * offset;
+  return {
+    label,
+    pallet: { cx: x, cz: z, rotY },
+    crates: [
+      { cx: x - dx, cz: z - dz, w: 1.9, h: 1.9, d: 2.2 },
+      { cx: x + dx, cz: z + dz, w: 1.9, h: 1.9, d: 2.2 },
+    ],
+  };
 }
 
 // =========================================================================
 // MAP 1: BLACKFORGE FOUNDRY (Classic Moonlit Steel Foundry — N/S Gates)
 // =========================================================================
-const BLACKFORGE_FILLER_PALLETS: Array<{ x: number; z: number; rotY: number }> = [
-  { x: -22, z: -8, rotY: 0 },
-  { x: -23, z: 9, rotY: 0 },
-  { x: 22, z: -8, rotY: 0 },
-  { x: 23, z: 9, rotY: 0 },
-  { x: -2, z: -23, rotY: 0 },
-  { x: 3, z: 23, rotY: 0 },
-];
-
 export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
   id: 'blackforge',
   nameTh: 'โรงหลอมเหล็กแบล็คฟอร์จ',
   nameEn: 'Blackforge Foundry',
   shortLabelTh: 'โรงหลอมเหล็ก',
-  descTh: 'โรงหลอมเหล็กกลางหมอกแสงจันทร์ โซนสมดุล ประตูทางออกเหนือ-ใต้',
+  descTh: 'โรงหลอมเหล็กกลางหมอกแสงจันทร์ สุ่มเครื่องปั่นไฟ/ลูปทุกตา ประตูทางออกเหนือ-ใต้',
   badgeColor: '#60a5fa',
   theme: {
     fogColor: 0x0d1522,
-    fogDensity: 0.021,
+    fogDensity: 0.0185,
     moonColor: 0xd9ebff,
     haloColor: 0x456996,
     moonPos: [62, 68, -56],
     moonScale: 1.0,
-    hemiSkyColor: 0x5578a8,
-    hemiGroundColor: 0x1e2420,
-    moonLightColor: 0x9bc2f2,
-    rimLightColor: 0x594236,
+    hemiSkyColor: 0x5d82b5,
+    hemiGroundColor: 0x222924,
+    moonLightColor: 0xa6caf7,
+    rimLightColor: 0x6b4e3f,
     mistColor: 0x99b3cc,
     shadowTint: [0.85, 0.94, 1.09],
     groundTint: 0xffffff,
@@ -273,13 +275,7 @@ export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
   walls: [
     ...makePerimeterWalls({ north: true, south: true }, 'brick'),
 
-    // Main Foundry (20m x 16m, h = 4.3)
-    { cx: -7.75, cz: -8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
-    { cx: 0.25, cz: -8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
-    { cx: 7.05, cz: -8, lenX: 5.9, lenZ: 0.42, height: 4.3, material: 'metal' },
-    { cx: -7.05, cz: 8, lenX: 5.9, lenZ: 0.42, height: 4.3, material: 'metal' },
-    { cx: -0.25, cz: 8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
-    { cx: 7.75, cz: 8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
+    // Main Foundry West/East walls & interior smokestack pillars (North & South walls flip dynamically in windowSwapGroups!)
     { cx: -10, cz: -5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'brick' },
     { cx: -10, cz: 5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'brick' },
     { cx: 10, cz: -5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'brick' },
@@ -304,9 +300,7 @@ export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
     { cx: 31, cz: -22.8, lenX: 0.38, lenZ: 5.0, height: 3.5, material: 'brick' },
     { cx: 33.5, cz: -24, lenX: 5.0, lenZ: 0.38, height: 3.5, material: 'brick' },
 
-    // SW Jungle Gym (h = 3.5)
-    { cx: -30.6, cz: 20, lenX: 5.4, lenZ: 0.38, height: 3.5, material: 'metal' },
-    { cx: -23.6, cz: 20, lenX: 5.4, lenZ: 0.38, height: 3.5, material: 'metal' },
+    // SW Jungle Gym South/West walls (North wall flips dynamically in windowSwapGroups!)
     { cx: -30.8, cz: 29, lenX: 5.0, lenZ: 0.38, height: 3.5, material: 'metal' },
     { cx: -23.4, cz: 29, lenX: 5.0, lenZ: 0.38, height: 3.5, material: 'metal' },
     { cx: -33.3, cz: 24.5, lenX: 0.38, lenZ: 9.0, height: 3.5, material: 'metal' },
@@ -320,16 +314,12 @@ export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
   crates: [
     { cx: 15.2, cz: -23, w: 1.8, h: 2.1, d: 1.8 },
     { cx: 19.4, cz: -23, w: 1.8, h: 2.1, d: 1.8 },
-    ...makeFillerCrates(BLACKFORGE_FILLER_PALLETS),
   ],
   windows: [
-    { id: 'window_1', index: 1, cx: 3.3, cz: -8, rotY: 0, width: 1.6 },
-    { id: 'window_2', index: 2, cx: -3.3, cz: 8, rotY: Math.PI, width: 1.6 },
-    { id: 'window_3', index: 3, cx: -29.2, cz: -23, rotY: 0, width: 1.6 },
-    { id: 'window_4', index: 4, cx: 23.8, cz: -31, rotY: 0, width: 1.6 },
-    { id: 'window_5', index: 5, cx: 31, cz: -26.1, rotY: Math.PI / 2, width: 1.6 },
-    { id: 'window_6', index: 6, cx: -27.1, cz: 20, rotY: 0, width: 1.6 },
-    { id: 'window_7', index: 7, cx: 21, cz: 24.8, rotY: Math.PI / 2, width: 1.6 },
+    { id: 'window_1', index: 1, cx: -29.2, cz: -23, rotY: 0, width: 1.6 },
+    { id: 'window_2', index: 2, cx: 23.8, cz: -31, rotY: 0, width: 1.6 },
+    { id: 'window_3', index: 3, cx: 31, cz: -26.1, rotY: Math.PI / 2, width: 1.6 },
+    { id: 'window_4', index: 4, cx: 21, cz: 24.8, rotY: Math.PI / 2, width: 1.6 },
   ],
   pallets: [
     { id: 'pallet_1', index: 1, cx: 0, cz: -2.8, rotY: 0 },
@@ -337,13 +327,6 @@ export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
     { id: 'pallet_3', index: 3, cx: 17.3, cz: -23, rotY: 0 },
     { id: 'pallet_4', index: 4, cx: -27.1, cz: 29, rotY: 0 },
     { id: 'pallet_5', index: 5, cx: 31, cz: 24.8, rotY: Math.PI / 2 },
-    ...BLACKFORGE_FILLER_PALLETS.map((lp, i) => ({
-      id: `pallet_${i + 6}`,
-      index: i + 6,
-      cx: lp.x,
-      cz: lp.z,
-      rotY: lp.rotY,
-    })),
   ],
   lockers: [
     { id: 'locker_1', index: 1, cx: -8.2, cz: -7.2, rotY: 0 },
@@ -412,38 +395,178 @@ export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
     [-18, 12],
     [15, 16],
   ],
+  dynamicSpawns: {
+    activeGeneratorCount: 7,
+    minGenPairDistance: 17.0,
+    generatorNodes: [
+      { x: 1.5, z: 2.8, rotY: 0, zoneTag: 'foundry' },
+      { x: -5.8, z: 1.5, rotY: Math.PI / 2, zoneTag: 'foundry' },
+      { x: -16.5, z: -28.0, rotY: Math.PI / 2, zoneTag: 'shack' },
+      { x: -28.0, z: -28.0, rotY: 0, zoneTag: 'shack' },
+      { x: 25.0, z: -16.5, rotY: 0, zoneTag: 'ne' },
+      { x: 34.0, z: -34.0, rotY: Math.PI / 4, zoneTag: 'ne' },
+      { x: -26.0, z: 35.0, rotY: Math.PI, zoneTag: 'sw' },
+      { x: -36.5, z: 22.0, rotY: Math.PI / 2, zoneTag: 'sw' },
+      { x: 26.0, z: 35.0, rotY: Math.PI, zoneTag: 'se' },
+      { x: 26.5, z: 21.0, rotY: 0, zoneTag: 'se' },
+      { x: -31.0, z: 0.5, rotY: Math.PI / 2, zoneTag: 'west' },
+      { x: 31.0, z: -0.5, rotY: -Math.PI / 2, zoneTag: 'east' },
+      { x: -6.5, z: -32.0, rotY: 0, zoneTag: 'north' },
+      { x: 6.0, z: 32.5, rotY: Math.PI, zoneTag: 'south' },
+    ],
+    activeChestCount: 3,
+    chestNodes: [
+      { cx: 8.0, cz: 6.4, rotY: Math.PI },
+      { cx: -25.0, cz: -31.7, rotY: 0 },
+      { cx: 26.0, cz: 24.8, rotY: 0 },
+      { cx: -26.5, cz: 24.5, rotY: 0 },
+      { cx: 25.5, cz: -26.0, rotY: 0 },
+      { cx: -34.5, cz: -19.0, rotY: Math.PI / 2 },
+    ],
+    hatchNodes: [
+      { x: -19, z: -18 },
+      { x: 0, z: -14.5 },
+      { x: 14, z: 14.5 },
+      { x: -15, z: 19 },
+      { x: 19, z: -14 },
+    ],
+    windowSwapGroups: [
+      {
+        id: 'foundry_north',
+        variants: [
+          {
+            label: 'Right Window',
+            walls: [
+              { cx: -7.75, cz: -8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
+              { cx: 0.25, cz: -8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
+              { cx: 7.05, cz: -8, lenX: 5.9, lenZ: 0.42, height: 4.3, material: 'metal' },
+            ],
+            window: { cx: 3.3, cz: -8, rotY: 0, width: 1.6 },
+          },
+          {
+            label: 'Left Window',
+            walls: [
+              { cx: -7.05, cz: -8, lenX: 5.9, lenZ: 0.42, height: 4.3, material: 'metal' },
+              { cx: -0.25, cz: -8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
+              { cx: 7.75, cz: -8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
+            ],
+            window: { cx: -3.3, cz: -8, rotY: 0, width: 1.6 },
+          },
+        ],
+      },
+      {
+        id: 'foundry_south',
+        variants: [
+          {
+            label: 'Left Window',
+            walls: [
+              { cx: -7.05, cz: 8, lenX: 5.9, lenZ: 0.42, height: 4.3, material: 'metal' },
+              { cx: -0.25, cz: 8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
+              { cx: 7.75, cz: 8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
+            ],
+            window: { cx: -3.3, cz: 8, rotY: Math.PI, width: 1.6 },
+          },
+          {
+            label: 'Right Window',
+            walls: [
+              { cx: -7.75, cz: 8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
+              { cx: 0.25, cz: 8, lenX: 4.5, lenZ: 0.42, height: 4.3, material: 'metal' },
+              { cx: 7.05, cz: 8, lenX: 5.9, lenZ: 0.42, height: 4.3, material: 'metal' },
+            ],
+            window: { cx: 3.3, cz: 8, rotY: Math.PI, width: 1.6 },
+          },
+        ],
+      },
+      {
+        id: 'sw_gym_north',
+        variants: [
+          {
+            label: 'Center Window',
+            walls: [
+              { cx: -30.6, cz: 20, lenX: 5.4, lenZ: 0.38, height: 3.5, material: 'metal' },
+              { cx: -23.6, cz: 20, lenX: 5.4, lenZ: 0.38, height: 3.5, material: 'metal' },
+            ],
+            window: { cx: -27.1, cz: 20, rotY: 0, width: 1.6 },
+          },
+          {
+            label: 'East-Shifted Window',
+            walls: [
+              { cx: -29.1, cz: 20, lenX: 8.4, lenZ: 0.38, height: 3.5, material: 'metal' },
+              { cx: -22.1, cz: 20, lenX: 2.4, lenZ: 0.38, height: 3.5, material: 'metal' },
+            ],
+            window: { cx: -24.1, cz: 20, rotY: 0, width: 1.6 },
+          },
+        ],
+      },
+    ],
+    palletChoiceGroups: [
+      {
+        id: 'bf_west_n',
+        options: [
+          makePalletPairOption('North-South', -22, -8, 0),
+          makePalletPairOption('East-West', -24, -4, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'bf_west_s',
+        options: [
+          makePalletPairOption('North-South', -23, 9, 0),
+          makePalletPairOption('East-West', -20, 6, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'bf_east_n',
+        options: [
+          makePalletPairOption('North-South', 22, -8, 0),
+          makePalletPairOption('East-West', 24, -4, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'bf_east_s',
+        options: [
+          makePalletPairOption('North-South', 23, 9, 0),
+          makePalletPairOption('East-West', 20, 6, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'bf_north_yard',
+        options: [
+          makePalletPairOption('West Lane', -2, -23, 0),
+          makePalletPairOption('East Lane', 4, -22, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'bf_south_yard',
+        options: [
+          makePalletPairOption('East Lane', 3, 23, 0),
+          makePalletPairOption('West Lane', -4, 22, Math.PI / 2),
+        ],
+      },
+    ],
+  },
 };
 
 // =========================================================================
 // MAP 2: CRIMSON ASYLUM (Blood-Moon Ruined Ward — West/East Exit Gates!)
 // =========================================================================
-const ASYLUM_FILLER_PALLETS: Array<{ x: number; z: number; rotY: number }> = [
-  { x: -12, z: -26, rotY: Math.PI / 2 },
-  { x: 12, z: -26, rotY: Math.PI / 2 },
-  { x: -12, z: 26, rotY: Math.PI / 2 },
-  { x: 12, z: 26, rotY: Math.PI / 2 },
-  { x: -24, z: 0, rotY: Math.PI / 2 },
-  { x: 24, z: 0, rotY: Math.PI / 2 },
-];
-
 export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
   id: 'blood_asylum',
   nameTh: 'โรงพยาบาลจิตเวชร้างสีเลือด',
   nameEn: 'Crimson Asylum',
   shortLabelTh: 'รพ.สีเลือด',
-  descTh: 'ตึกผู้ป่วยจิตเวชใต้จันทราสีเลือด โถงแคบซับซ้อน ประตูทางออกตะวันตก-ตะวันออก',
+  descTh: 'ตึกผู้ป่วยจิตเวชใต้จันทราสีเลือด สุ่มเครื่องปั่นไฟ/ลูปทุกตา ประตูทางออกตะวันตก-ตะวันออก',
   badgeColor: '#f87171',
   theme: {
     fogColor: 0x1b0b11,
-    fogDensity: 0.0215,
+    fogDensity: 0.019,
     moonColor: 0xff6b6b,
     haloColor: 0xb91c1c,
     moonPos: [-52, 42, -56],
     moonScale: 1.65,
-    hemiSkyColor: 0x9c5560,
-    hemiGroundColor: 0x2a181e,
-    moonLightColor: 0xfca5a5,
-    rimLightColor: 0x733548,
+    hemiSkyColor: 0xa8606b,
+    hemiGroundColor: 0x2f1c22,
+    moonLightColor: 0xfdb0b0,
+    rimLightColor: 0x823e54,
     mistColor: 0xe6a1a8,
     shadowTint: [1.07, 0.87, 0.91],
     groundTint: 0xd4c2c6,
@@ -487,19 +610,9 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
   walls: [
     ...makePerimeterWalls({ west: true, east: true }, 'plaster'),
 
-    // Central Asylum Main Ward (22m x 22m, h = 4.4 — institutional plaster + teal wainscoting)
-    // North outer wall (door at x=-2..2, window at x=6.5)
-    { cx: -6.5, cz: -11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'plaster' },
-    { cx: 3.85, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
-    { cx: 9.15, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
-    // South outer wall (door at x=-2..2, window at x=-6.5)
-    { cx: -9.15, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
-    { cx: -3.85, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
-    { cx: 6.5, cz: 11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'plaster' },
-    // West outer wall (wide central door z=-2..2)
+    // Central Asylum Main Ward West/East & interior corridor walls (North & South walls flip dynamically in windowSwapGroups!)
     { cx: -11, cz: -6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'plaster' },
     { cx: -11, cz: 6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'plaster' },
-    // East outer wall (wide central door z=-2..2)
     { cx: 11, cz: -6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'plaster' },
     { cx: 11, cz: 6.5, lenX: 0.45, lenZ: 9.0, height: 4.4, material: 'plaster' },
     // Interior corridor walls creating Ward rooms + center pallet choke at (0, 0)
@@ -525,9 +638,7 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
     { cx: 33, cz: -22.8, lenX: 0.4, lenZ: 4.4, height: 3.6, material: 'plaster' },
     { cx: 28.5, cz: -21, lenX: 9.0, lenZ: 0.4, height: 3.6, material: 'plaster' },
 
-    // NW Patient Annex Loop (L-T walls)
-    { cx: -30.5, cz: -30, lenX: 5.0, lenZ: 0.4, height: 3.5, material: 'metal' },
-    { cx: -23.5, cz: -30, lenX: 5.0, lenZ: 0.4, height: 3.5, material: 'metal' },
+    // NW Patient Annex Loop (North wall flips dynamically in windowSwapGroups!)
     { cx: -33, cz: -25.5, lenX: 0.4, lenZ: 9.0, height: 3.5, material: 'metal' },
     { cx: -30.5, cz: -21, lenX: 5.0, lenZ: 0.4, height: 3.5, material: 'metal' },
     { cx: -23.5, cz: -21, lenX: 5.0, lenZ: 0.4, height: 3.5, material: 'metal' },
@@ -542,16 +653,12 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
     // NE Courtyard pallet flank
     { cx: 19.8, cz: -21, w: 1.8, h: 2.0, d: 1.8 },
     { cx: 24.0, cz: -21, w: 1.8, h: 2.0, d: 1.8 },
-    ...makeFillerCrates(ASYLUM_FILLER_PALLETS),
   ],
   windows: [
-    { id: 'window_1', index: 1, cx: 6.5, cz: -11, rotY: 0, width: 1.6 },
-    { id: 'window_2', index: 2, cx: -6.5, cz: 11, rotY: Math.PI, width: 1.6 },
-    { id: 'window_3', index: 3, cx: -29.2, cz: 23, rotY: 0, width: 1.6 },
-    { id: 'window_4', index: 4, cx: 28.05, cz: -33, rotY: 0, width: 1.6 },
-    { id: 'window_5', index: 5, cx: 33, cz: -25.8, rotY: Math.PI / 2, width: 1.6 },
-    { id: 'window_6', index: 6, cx: -27.0, cz: -30, rotY: 0, width: 1.6 },
-    { id: 'window_7', index: 7, cx: 22, cz: 25.0, rotY: Math.PI / 2, width: 1.6 },
+    { id: 'window_1', index: 1, cx: -29.2, cz: 23, rotY: 0, width: 1.6 },
+    { id: 'window_2', index: 2, cx: 28.05, cz: -33, rotY: 0, width: 1.6 },
+    { id: 'window_3', index: 3, cx: 33, cz: -25.8, rotY: Math.PI / 2, width: 1.6 },
+    { id: 'window_4', index: 4, cx: 22, cz: 25.0, rotY: Math.PI / 2, width: 1.6 },
   ],
   pallets: [
     { id: 'pallet_1', index: 1, cx: 0, cz: 0, rotY: 0 },
@@ -559,17 +666,10 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
     { id: 'pallet_3', index: 3, cx: 21.9, cz: -21, rotY: 0 },
     { id: 'pallet_4', index: 4, cx: -27.0, cz: -21, rotY: 0 },
     { id: 'pallet_5', index: 5, cx: 32, cz: 25.0, rotY: Math.PI / 2 },
-    ...ASYLUM_FILLER_PALLETS.map((lp, i) => ({
-      id: `pallet_${i + 6}`,
-      index: i + 6,
-      cx: lp.x,
-      cz: lp.z,
-      rotY: lp.rotY,
-    })),
   ],
   lockers: [
-    { id: 'locker_1', index: 1, cx: -9.2, cz: -9.8, rotY: 0 },
-    { id: 'locker_2', index: 2, cx: -7.8, cz: -9.8, rotY: 0 },
+    { id: 'locker_1', index: 1, cx: -9.5, cz: -9.8, rotY: 0 },
+    { id: 'locker_2', index: 2, cx: -8.1, cz: -9.8, rotY: 0 },
     { id: 'locker_3', index: 3, cx: -31.2, cz: 32.1, rotY: Math.PI },
     { id: 'locker_4', index: 4, cx: -29.8, cz: 32.1, rotY: Math.PI },
     { id: 'locker_5', index: 5, cx: -32.1, cz: -27.2, rotY: Math.PI / 2 },
@@ -637,38 +737,178 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
     [-16, -2],
     [16, 2],
   ],
+  dynamicSpawns: {
+    activeGeneratorCount: 7,
+    minGenPairDistance: 16.5,
+    generatorNodes: [
+      { x: 0.0, z: -6.5, rotY: 0, zoneTag: 'ward_n' },
+      { x: 7.2, z: -4.8, rotY: -Math.PI / 2, zoneTag: 'ward_n' },
+      { x: -1.5, z: 6.5, rotY: Math.PI, zoneTag: 'ward_s' },
+      { x: -7.2, z: 4.8, rotY: Math.PI / 2, zoneTag: 'ward_s' },
+      { x: -27.0, z: -36.0, rotY: 0, zoneTag: 'nw' },
+      { x: -27.0, z: -25.5, rotY: 0, zoneTag: 'nw' },
+      { x: 27.0, z: -27.0, rotY: Math.PI / 2, zoneTag: 'ne' },
+      { x: 36.0, z: -27.0, rotY: -Math.PI / 2, zoneTag: 'ne' },
+      { x: -16.5, z: 28.0, rotY: Math.PI / 2, zoneTag: 'sw' },
+      { x: -28.0, z: 28.0, rotY: 0, zoneTag: 'sw' },
+      { x: 27.0, z: 35.5, rotY: Math.PI, zoneTag: 'se' },
+      { x: 27.0, z: 21.0, rotY: 0, zoneTag: 'se' },
+      { x: 0.0, z: -34.0, rotY: 0, zoneTag: 'north' },
+      { x: -4.5, z: 33.0, rotY: Math.PI, zoneTag: 'south' },
+    ],
+    activeChestCount: 3,
+    chestNodes: [
+      { cx: 8.6, cz: -8.6, rotY: 0 },
+      { cx: -25.5, cz: 31.6, rotY: Math.PI },
+      { cx: 27.0, cz: 25.0, rotY: 0 },
+      { cx: -8.6, cz: 8.6, rotY: Math.PI },
+      { cx: 27.0, cz: -31.0, rotY: 0 },
+      { cx: -36.0, cz: -25.0, rotY: Math.PI / 2 },
+    ],
+    hatchNodes: [
+      { x: 0, z: 16.5 },
+      { x: -17, z: -6 },
+      { x: 17, z: 7 },
+      { x: 0, z: -16.5 },
+      { x: -27, z: 14 },
+    ],
+    windowSwapGroups: [
+      {
+        id: 'asylum_ward_north',
+        variants: [
+          {
+            label: 'East Window',
+            walls: [
+              { cx: -6.5, cz: -11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'plaster' },
+              { cx: 3.85, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+              { cx: 9.15, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+            ],
+            window: { cx: 6.5, cz: -11, rotY: 0, width: 1.6 },
+          },
+          {
+            label: 'West Window',
+            walls: [
+              { cx: -9.15, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+              { cx: -3.85, cz: -11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+              { cx: 6.5, cz: -11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'plaster' },
+            ],
+            window: { cx: -6.5, cz: -11, rotY: 0, width: 1.6 },
+          },
+        ],
+      },
+      {
+        id: 'asylum_ward_south',
+        variants: [
+          {
+            label: 'West Window',
+            walls: [
+              { cx: -9.15, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+              { cx: -3.85, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+              { cx: 6.5, cz: 11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'plaster' },
+            ],
+            window: { cx: -6.5, cz: 11, rotY: Math.PI, width: 1.6 },
+          },
+          {
+            label: 'East Window',
+            walls: [
+              { cx: -6.5, cz: 11, lenX: 9.0, lenZ: 0.45, height: 4.4, material: 'plaster' },
+              { cx: 3.85, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+              { cx: 9.15, cz: 11, lenX: 3.7, lenZ: 0.45, height: 4.4, material: 'plaster' },
+            ],
+            window: { cx: 6.5, cz: 11, rotY: Math.PI, width: 1.6 },
+          },
+        ],
+      },
+      {
+        id: 'asylum_nw_annex_north',
+        variants: [
+          {
+            label: 'Center Window',
+            walls: [
+              { cx: -30.4, cz: -30, lenX: 5.2, lenZ: 0.4, height: 3.5, material: 'metal' },
+              { cx: -23.6, cz: -30, lenX: 5.2, lenZ: 0.4, height: 3.5, material: 'metal' },
+            ],
+            window: { cx: -27.0, cz: -30, rotY: 0, width: 1.6 },
+          },
+          {
+            label: 'East-Shifted Window',
+            walls: [
+              { cx: -29.0, cz: -30, lenX: 8.0, lenZ: 0.4, height: 3.5, material: 'metal' },
+              { cx: -22.2, cz: -30, lenX: 2.4, lenZ: 0.4, height: 3.5, material: 'metal' },
+            ],
+            window: { cx: -24.2, cz: -30, rotY: 0, width: 1.6 },
+          },
+        ],
+      },
+    ],
+    palletChoiceGroups: [
+      {
+        id: 'asylum_nw_lawn',
+        options: [
+          makePalletPairOption('East-West', -12, -26, Math.PI / 2),
+          makePalletPairOption('North-South', -14, -22, 0),
+        ],
+      },
+      {
+        id: 'asylum_ne_lawn',
+        options: [
+          makePalletPairOption('East-West', 12, -26, Math.PI / 2),
+          makePalletPairOption('North-South', 14, -22, 0),
+        ],
+      },
+      {
+        id: 'asylum_sw_lawn',
+        options: [
+          makePalletPairOption('East-West', -12, 26, Math.PI / 2),
+          makePalletPairOption('North-South', -14, 22, 0),
+        ],
+      },
+      {
+        id: 'asylum_se_lawn',
+        options: [
+          makePalletPairOption('East-West', 12, 26, Math.PI / 2),
+          makePalletPairOption('North-South', 14, 22, 0),
+        ],
+      },
+      {
+        id: 'asylum_west_approach',
+        options: [
+          makePalletPairOption('Center Lane', -24, 0, Math.PI / 2),
+          makePalletPairOption('North Offset', -21, -4.5, 0),
+        ],
+      },
+      {
+        id: 'asylum_east_approach',
+        options: [
+          makePalletPairOption('Center Lane', 24, 0, Math.PI / 2),
+          makePalletPairOption('South Offset', 21, 4.5, 0),
+        ],
+      },
+    ],
+  },
 };
 
 // =========================================================================
 // MAP 3: WHISPERING CATACOMBS (Emerald Mist Chapel & Woods — N/E Gates!)
 // =========================================================================
-const CATACOMB_FILLER_PALLETS: Array<{ x: number; z: number; rotY: number }> = [
-  { x: 11, z: 0, rotY: Math.PI / 2 },
-  { x: -13, z: -22, rotY: 0 },
-  { x: -13, z: 22, rotY: 0 },
-  { x: 10, z: -20, rotY: 0 },
-  { x: 10, z: 22, rotY: 0 },
-  { x: -30, z: 0, rotY: 0 },
-];
-
 export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
   id: 'graveyard_woods',
   nameTh: 'ป่าสุสานหมอกมรณะ',
   nameEn: 'Whispering Catacombs',
   shortLabelTh: 'ป่าสุสาน',
-  descTh: 'โบสถ์ร้างและสุสานกลางป่าหมอกเขียวมรณะ แนวต้นไม้ทึบ ประตูทางออกเหนือ-ตะวันออก',
+  descTh: 'โบสถ์ร้างและสุสานกลางป่าหมอกเขียวมรณะ สุ่มเครื่องปั่นไฟ/ลูปทุกตา ประตูทางออกเหนือ-ตะวันออก',
   badgeColor: '#34d399',
   theme: {
     fogColor: 0x071815,
-    fogDensity: 0.0225,
+    fogDensity: 0.0195,
     moonColor: 0xd1fae5,
     haloColor: 0x0f766e,
     moonPos: [18, 56, -72],
     moonScale: 1.25,
-    hemiSkyColor: 0x458a7e,
-    hemiGroundColor: 0x12261e,
-    moonLightColor: 0xa7f3d0,
-    rimLightColor: 0x523f8a,
+    hemiSkyColor: 0x4e998c,
+    hemiGroundColor: 0x162e24,
+    moonLightColor: 0xb3f7da,
+    rimLightColor: 0x624da3,
     mistColor: 0x6ee7b7,
     shadowTint: [0.82, 1.06, 0.96],
     groundTint: 0xa6c4b4,
@@ -710,16 +950,7 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
   walls: [
     ...makePerimeterWalls({ north: true, east: true }, 'stone'),
 
-    // West-Central Sunken Gothic Chapel (18m x 16m centered at x=-13, z=0 — mossy medieval stone)
-    // North chapel wall (window at x=-9.5)
-    { cx: -18.5, cz: -8, lenX: 7.0, lenZ: 0.42, height: 4.3, material: 'stone' },
-    { cx: -12.6, cz: -8, lenX: 4.6, lenZ: 0.42, height: 4.3, material: 'stone' },
-    { cx: -6.35, cz: -8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'stone' },
-    // South chapel wall (window at x=-16.5)
-    { cx: -19.65, cz: 8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'stone' },
-    { cx: -13.4, cz: 8, lenX: 4.6, lenZ: 0.42, height: 4.3, material: 'stone' },
-    { cx: -7.5, cz: 8, lenX: 7.0, lenZ: 0.42, height: 4.3, material: 'stone' },
-    // West & East chapel walls (central doorways z=-2..2)
+    // West-Central Sunken Gothic Chapel West/East walls & pillars (North & South walls flip dynamically in windowSwapGroups!)
     { cx: -22, cz: -5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'stone' },
     { cx: -22, cz: 5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'stone' },
     { cx: -4, cz: -5, lenX: 0.42, lenZ: 6.0, height: 4.3, material: 'stone' },
@@ -756,9 +987,7 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
     { cx: 31, cz: -29.2, lenX: 0.4, lenZ: 5.6, height: 3.5, material: 'stone' },
     { cx: 31, cz: -22.2, lenX: 0.4, lenZ: 5.2, height: 3.5, material: 'stone' },
 
-    // SW Whispering Woods Fence Loop
-    { cx: -31.0, cz: 21, lenX: 5.0, lenZ: 0.38, height: 3.4, material: 'wood' },
-    { cx: -23.5, cz: 21, lenX: 5.2, lenZ: 0.38, height: 3.4, material: 'wood' },
+    // SW Whispering Woods Fence Loop (North wall flips dynamically in windowSwapGroups!)
     { cx: -33.5, cz: 25.5, lenX: 0.38, lenZ: 9.0, height: 3.4, material: 'wood' },
     { cx: -31.0, cz: 30, lenX: 5.0, lenZ: 0.38, height: 3.4, material: 'wood' },
     { cx: -23.5, cz: 30, lenX: 5.2, lenZ: 0.38, height: 3.4, material: 'wood' },
@@ -767,16 +996,12 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
     // NE Catacomb pallet flank
     { cx: 23.0, cz: -22, w: 1.8, h: 2.0, d: 1.8 },
     { cx: 27.2, cz: -22, w: 1.8, h: 2.0, d: 1.8 },
-    ...makeFillerCrates(CATACOMB_FILLER_PALLETS),
   ],
   windows: [
-    { id: 'window_1', index: 1, cx: -9.5, cz: -8, rotY: 0, width: 1.6 },
-    { id: 'window_2', index: 2, cx: -16.5, cz: 8, rotY: Math.PI, width: 1.6 },
-    { id: 'window_3', index: 3, cx: 26.8, cz: 23, rotY: 0, width: 1.6 },
-    { id: 'window_4', index: 4, cx: -28.6, cz: -31, rotY: 0, width: 1.6 },
-    { id: 'window_5', index: 5, cx: -22, cz: -26.0, rotY: Math.PI / 2, width: 1.6 },
-    { id: 'window_6', index: 6, cx: 31, cz: -25.6, rotY: Math.PI / 2, width: 1.6 },
-    { id: 'window_7', index: 7, cx: -27.3, cz: 21, rotY: 0, width: 1.6 },
+    { id: 'window_1', index: 1, cx: 26.8, cz: 23, rotY: 0, width: 1.6 },
+    { id: 'window_2', index: 2, cx: -28.6, cz: -31, rotY: 0, width: 1.6 },
+    { id: 'window_3', index: 3, cx: -22, cz: -26.0, rotY: Math.PI / 2, width: 1.6 },
+    { id: 'window_4', index: 4, cx: 31, cz: -25.6, rotY: Math.PI / 2, width: 1.6 },
   ],
   pallets: [
     { id: 'pallet_1', index: 1, cx: -13, cz: 0, rotY: 0 },
@@ -784,13 +1009,6 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
     { id: 'pallet_3', index: 3, cx: 25.1, cz: -22, rotY: 0 },
     { id: 'pallet_4', index: 4, cx: -27.3, cz: 30, rotY: 0 },
     { id: 'pallet_5', index: 5, cx: -27.5, cz: -23, rotY: 0 },
-    ...CATACOMB_FILLER_PALLETS.map((lp, i) => ({
-      id: `pallet_${i + 6}`,
-      index: i + 6,
-      cx: lp.x,
-      cz: lp.z,
-      rotY: lp.rotY,
-    })),
   ],
   lockers: [
     { id: 'locker_1', index: 1, cx: -20.5, cz: -7.1, rotY: 0 },
@@ -863,6 +1081,151 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
     [-22, 13],
     [19, -15],
   ],
+  dynamicSpawns: {
+    activeGeneratorCount: 7,
+    minGenPairDistance: 16.5,
+    generatorNodes: [
+      { x: -13.0, z: -4.2, rotY: 0, zoneTag: 'chapel' },
+      { x: -13.0, z: 4.2, rotY: Math.PI, zoneTag: 'chapel' },
+      { x: 11.0, z: -9.5, rotY: 0, zoneTag: 'ritual' },
+      { x: 11.0, z: 9.5, rotY: Math.PI, zoneTag: 'ritual' },
+      { x: -27.0, z: -36.5, rotY: 0, zoneTag: 'nw' },
+      { x: -36.0, z: -25.0, rotY: Math.PI / 2, zoneTag: 'nw' },
+      { x: 26.0, z: -35.5, rotY: 0, zoneTag: 'ne' },
+      { x: 35.0, z: -25.0, rotY: -Math.PI / 2, zoneTag: 'ne' },
+      { x: -27.0, z: 35.5, rotY: Math.PI, zoneTag: 'sw' },
+      { x: -27.5, z: 25.5, rotY: 0, zoneTag: 'sw' },
+      { x: 16.5, z: 28.0, rotY: -Math.PI / 2, zoneTag: 'se' },
+      { x: 28.0, z: 28.0, rotY: 0, zoneTag: 'se' },
+      { x: 31.0, z: 0.0, rotY: -Math.PI / 2, zoneTag: 'east' },
+      { x: -5.0, z: -34.0, rotY: 0, zoneTag: 'north' },
+    ],
+    activeChestCount: 3,
+    chestNodes: [
+      { cx: -6.2, cz: 6.4, rotY: Math.PI },
+      { cx: 25.5, cz: 31.6, rotY: Math.PI },
+      { cx: -28.5, cz: -28.8, rotY: 0 },
+      { cx: 26.0, cz: -28.0, rotY: 0 },
+      { cx: -27.0, cz: 27.5, rotY: Math.PI },
+      { cx: 10.5, cz: 12.5, rotY: 0 },
+    ],
+    hatchNodes: [
+      { x: 1.5, z: 14.5 },
+      { x: -17, z: -14 },
+      { x: 24, z: -12 },
+      { x: -17, z: 14 },
+      { x: 4, z: -13 },
+    ],
+    windowSwapGroups: [
+      {
+        id: 'chapel_north',
+        variants: [
+          {
+            label: 'East Window',
+            walls: [
+              { cx: -16.15, cz: -8, lenX: 11.7, lenZ: 0.42, height: 4.3, material: 'stone' },
+              { cx: -6.35, cz: -8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'stone' },
+            ],
+            window: { cx: -9.5, cz: -8, rotY: 0, width: 1.6 },
+          },
+          {
+            label: 'West Window',
+            walls: [
+              { cx: -19.65, cz: -8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'stone' },
+              { cx: -9.85, cz: -8, lenX: 11.7, lenZ: 0.42, height: 4.3, material: 'stone' },
+            ],
+            window: { cx: -16.5, cz: -8, rotY: 0, width: 1.6 },
+          },
+        ],
+      },
+      {
+        id: 'chapel_south',
+        variants: [
+          {
+            label: 'West Window',
+            walls: [
+              { cx: -19.65, cz: 8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'stone' },
+              { cx: -9.85, cz: 8, lenX: 11.7, lenZ: 0.42, height: 4.3, material: 'stone' },
+            ],
+            window: { cx: -16.5, cz: 8, rotY: Math.PI, width: 1.6 },
+          },
+          {
+            label: 'East Window',
+            walls: [
+              { cx: -16.15, cz: 8, lenX: 11.7, lenZ: 0.42, height: 4.3, material: 'stone' },
+              { cx: -6.35, cz: 8, lenX: 4.7, lenZ: 0.42, height: 4.3, material: 'stone' },
+            ],
+            window: { cx: -9.5, cz: 8, rotY: Math.PI, width: 1.6 },
+          },
+        ],
+      },
+      {
+        id: 'sw_woods_north',
+        variants: [
+          {
+            label: 'Center Window',
+            walls: [
+              { cx: -30.8, cz: 21, lenX: 5.4, lenZ: 0.38, height: 3.4, material: 'wood' },
+              { cx: -23.7, cz: 21, lenX: 5.6, lenZ: 0.38, height: 3.4, material: 'wood' },
+            ],
+            window: { cx: -27.3, cz: 21, rotY: 0, width: 1.6 },
+          },
+          {
+            label: 'West-Shifted Window',
+            walls: [
+              { cx: -32.2, cz: 21, lenX: 2.6, lenZ: 0.38, height: 3.4, material: 'wood' },
+              { cx: -25.1, cz: 21, lenX: 8.4, lenZ: 0.38, height: 3.4, material: 'wood' },
+            ],
+            window: { cx: -30.1, cz: 21, rotY: 0, width: 1.6 },
+          },
+        ],
+      },
+    ],
+    palletChoiceGroups: [
+      {
+        id: 'cat_ritual_center',
+        options: [
+          makePalletPairOption('East-West', 11, 0, Math.PI / 2),
+          makePalletPairOption('North-South', 11, 0, 0),
+        ],
+      },
+      {
+        id: 'cat_chapel_north',
+        options: [
+          makePalletPairOption('North-South', -13, -22, 0),
+          makePalletPairOption('East-West', -10, -20, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'cat_chapel_south',
+        options: [
+          makePalletPairOption('North-South', -13, 22, 0),
+          makePalletPairOption('East-West', -10, 20, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'cat_ne_approach',
+        options: [
+          makePalletPairOption('North-South', 10, -20, 0),
+          makePalletPairOption('East-West', 13, -23, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'cat_se_approach',
+        options: [
+          makePalletPairOption('North-South', 10, 22, 0),
+          makePalletPairOption('East-West', 13, 19, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'cat_west_graveyard',
+        options: [
+          makePalletPairOption('North-South', -30, 0, 0),
+          makePalletPairOption('East-West', -30, -3.5, Math.PI / 2),
+        ],
+      },
+    ],
+  },
 };
 
 // =========================================================================
@@ -885,6 +1248,15 @@ export function getMapLayout(mapId?: MapId | string | null): MapLayoutBlueprint 
     return MAP_BY_ID[mapId as MapId];
   }
   return MACMILLAN_LAYOUT;
+}
+
+export const DEFAULT_MAP_SEED = 133742;
+
+export function getDynamicMapLayout(
+  mapId?: MapId | string | null,
+  seed: number = DEFAULT_MAP_SEED,
+): MapLayoutBlueprint {
+  return resolveDynamicMapLayout(getMapLayout(mapId), seed);
 }
 
 export function pickRandomMapId(): MapId {

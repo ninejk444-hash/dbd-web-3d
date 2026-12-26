@@ -18,10 +18,10 @@ function makeCanvasTexture(
   return tex;
 }
 
-const cachedDecalTextures: Partial<Record<'blood' | 'stained' | 'rune' | 'moss_vine' | 'swamp_pool', THREE.CanvasTexture>> = {};
+const cachedDecalTextures: Partial<Record<'blood' | 'stained' | 'rune' | 'moss_vine' | 'swamp_pool' | 'light_spill', THREE.CanvasTexture>> = {};
 
 function getCachedDecalTexture(
-  key: 'blood' | 'stained' | 'rune' | 'moss_vine' | 'swamp_pool',
+  key: 'blood' | 'stained' | 'rune' | 'moss_vine' | 'swamp_pool' | 'light_spill',
   size: number,
   draw: (ctx: CanvasRenderingContext2D, size: number) => void,
 ): THREE.CanvasTexture {
@@ -29,6 +29,63 @@ function getCachedDecalTexture(
     cachedDecalTextures[key] = makeCanvasTexture(size, draw);
   }
   return cachedDecalTextures[key]!;
+}
+
+/**
+ * Adds a Guiding Light beacon (caged fixture + soft floor light spill + readable PointLight)
+ * at Main Building doorways & landmark thresholds so players can orient effortlessly in the fog.
+ */
+function addGuidingDoorwayBeacon(
+  root: THREE.Group,
+  x: number,
+  y: number,
+  z: number,
+  colorHex: number,
+  spillX: number,
+  spillZ: number,
+  intensity = 2.0,
+  distance = 16,
+): void {
+  const spillTex = getCachedDecalTexture('light_spill', 128, (ctx, s) => {
+    const c = s * 0.5;
+    const g = ctx.createRadialGradient(c, c, 2, c, c, c);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.65)');
+    g.addColorStop(0.45, 'rgba(255, 255, 255, 0.24)');
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+  });
+
+  const fixture = new THREE.Mesh(
+    new THREE.SphereGeometry(0.18, 10, 10),
+    new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: 2.6,
+      roughness: 0.2,
+    }),
+  );
+  fixture.position.set(x, y, z);
+  root.add(fixture);
+
+  const pl = new THREE.PointLight(colorHex, intensity, distance, 1.65);
+  pl.position.set(x, y - 0.15, z);
+  root.add(pl);
+
+  const floorSpill = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 5.6),
+    new THREE.MeshBasicMaterial({
+      map: spillTex,
+      color: colorHex,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  floorSpill.rotation.x = -Math.PI * 0.5;
+  floorSpill.position.set(spillX, 0.085, spillZ);
+  root.add(floorSpill);
 }
 
 // =========================================================================
@@ -726,6 +783,14 @@ function buildBlackforgeLandmarks(root: THREE.Group): void {
     root.add(slagLight);
   }
 
+  // 4.5. Guiding Doorway Work-Lamps on Main Foundry East & West entrances (clear warm landmark in blue fog!)
+  addGuidingDoorwayBeacon(root, -10.35, 3.65, 0, 0xffa852, -11.6, 0, 2.3, 18);
+  addGuidingDoorwayBeacon(root, 10.35, 3.65, 0, 0xffa852, 11.6, 0, 2.3, 18);
+  // Warm amber skylight glow bar under sawtooth trusses so Main Foundry interior reads cleanly
+  const foundryRoofGlow = new THREE.PointLight(0xffb56b, 2.2, 22, 1.5);
+  foundryRoofGlow.position.set(0, 4.1, 0);
+  root.add(foundryRoofGlow);
+
   // 5. Four Corner Industrial Floodlight Towers outside perimeter + Distant Smokestack Horizon
   const towerCorners: Array<[number, number]> = [
     [-half - 1.5, -half - 1.5],
@@ -981,6 +1046,14 @@ function buildCrimsonAsylumLandmarks(root: THREE.Group): void {
     tube.position.set(fx, 4.18, fz);
     root.add(tube);
   }
+
+  // Guiding Entrance Transom Lights at ALL 4 Main Ward doors (pale cyan fluorescent spill onto hospital walkways!)
+  addGuidingDoorwayBeacon(root, -11.3, 3.85, 0, 0x99f6e4, -12.6, 0, 2.2, 17);
+  addGuidingDoorwayBeacon(root, 11.3, 3.85, 0, 0x99f6e4, 12.6, 0, 2.2, 17);
+  addGuidingDoorwayBeacon(root, 0, 3.85, -11.3, 0x99f6e4, 0, -12.6, 2.2, 17);
+  addGuidingDoorwayBeacon(root, 0, 3.85, 11.3, 0x99f6e4, 0, 12.6, 2.2, 17);
+  // Crimson emergency beacon over SW Morgue doorway
+  addGuidingDoorwayBeacon(root, -22.7, 3.45, 28, 0xf87171, -21.5, 28, 1.9, 15);
 
   // 4. SW Morgue Pitched Hospital Roof & Chimney + NE Isolation Courtyard Overhead Cage Arches
   const morgueRoof = new THREE.Mesh(new THREE.ConeGeometry(7.8, 2.4, 4), slateRoofMat);
@@ -1280,6 +1353,12 @@ function buildWhisperingCatacombsLandmarks(root: THREE.Group): void {
     flame.position.set(mx, 6.22, mz);
     root.add(bowl, flame);
   }
+
+  // Guiding Chapel Entrance Lanterns (ghostly cathedral violet spill) + Ritual Clearing Emerald Beacon!
+  addGuidingDoorwayBeacon(root, -3.65, 3.55, 0, 0xc4b5fd, -2.4, 0, 2.4, 18);
+  addGuidingDoorwayBeacon(root, -22.35, 3.55, 0, 0xc4b5fd, -23.6, 0, 2.3, 18);
+  addGuidingDoorwayBeacon(root, 11, 4.4, 0, 0x34d399, 11, 0, 2.2, 19);
+  addGuidingDoorwayBeacon(root, 22.65, 3.4, 28, 0xfbbf24, 21.5, 28, 1.8, 15);
 
   // 5. SE Bone Shack Pitched Mossy Roof
   const shackRoof = new THREE.Mesh(new THREE.ConeGeometry(7.7, 2.6, 4), slateMat);

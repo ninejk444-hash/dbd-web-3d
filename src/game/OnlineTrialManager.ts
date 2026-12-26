@@ -164,8 +164,13 @@ export class OnlineTrialManager {
       g.activeRepairers = 0;
       g.corruptTimer = 0;
       if (g.corruptCage) g.corruptCage.visible = false;
-      g.lampLight.color.setHex(0xff7733);
-      g.lampLight.intensity = 1.6;
+      g.lampLight.color.setHex(0xff8438);
+      g.lampLight.intensity = 2.0;
+      if (g.spotlightCone) {
+        const cm = g.spotlightCone.material as THREE.MeshBasicMaterial;
+        cm.color.setHex(0xff8a3d);
+        cm.opacity = 0.15;
+      }
       for (const b of g.bulbMeshes) {
         const m = b.material as THREE.MeshStandardMaterial;
         m.emissive.setHex(0xff5a1f);
@@ -381,7 +386,12 @@ export class OnlineTrialManager {
       if (g.corruptCage) g.corruptCage.visible = gs.state === 'blocked';
       if (becameCompleted) {
         g.lampLight.color.setHex(0xfff0cc);
-        g.lampLight.intensity = 4.6;
+        g.lampLight.intensity = 5.0;
+        if (g.spotlightCone) {
+          const cm = g.spotlightCone.material as THREE.MeshBasicMaterial;
+          cm.color.setHex(0xfff0cc);
+          cm.opacity = 0.27;
+        }
         for (const b of g.bulbMeshes) {
           const m = b.material as THREE.MeshStandardMaterial;
           m.emissive.setHex(0xffdf9e);
@@ -1071,7 +1081,11 @@ export class OnlineTrialManager {
         gen.pistons[p].position.y = 1.22 + Math.sin(this.animClock * pistonSpeed + i + p * 1.4) * 0.045;
       }
       if (gen.state === 'incomplete') {
-        gen.lampLight.intensity = 1.4 + gen.progress * 1.4 + Math.sin(this.animClock * (4.5 + gen.progress * 6) + i) * 0.25;
+        gen.lampLight.intensity = 1.9 + gen.progress * 1.5 + Math.sin(this.animClock * (4.5 + gen.progress * 6) + i) * 0.28;
+        if (gen.spotlightCone) {
+          const cm = gen.spotlightCone.material as THREE.MeshBasicMaterial;
+          cm.opacity = 0.13 + gen.progress * 0.08 + Math.sin(this.animClock * 4.5 + i) * 0.018;
+        }
       }
     }
 

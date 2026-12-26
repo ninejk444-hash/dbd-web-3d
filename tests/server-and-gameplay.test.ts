@@ -6,7 +6,8 @@ import { DEFAULT_LOADOUT } from '../src/perks/PerksData';
 import type { ServerToClientMessage } from '../src/net/NetProtocol';
 import { generateBloodwebGraph, OUTFIT_BY_ID, ProgressionManager } from '../src/progression/ProgressionManager';
 import { buildHeadlessMacMillanMap, buildHeadlessMap } from '../server/src/HeadlessMap';
-import { MAPS_LIST } from '../src/world/MapLayoutData';
+import { evaluateThreeGenSpread } from '../src/world/DynamicMapSpawner';
+import { getDynamicMapLayout, MAPS_LIST } from '../src/world/MapLayoutData';
 import { type ConnectedClient, RoomManager } from '../server/src/RoomManager';
 import { ServerTrialSimulation, type SimParticipantSpec } from '../server/src/ServerTrialSimulation';
 
@@ -593,6 +594,7 @@ test('Multi-Map Integrity: all 3 maps have reachable generators/gates, clear spa
   const startMsg = host.sent.find((m) => m.type === 'match_start');
   assert.ok(startMsg && startMsg.type === 'match_start');
   assert.equal(startMsg.payload.mapId, 'blood_asylum');
+  assert.ok(typeof startMsg.payload.mapSeed === 'number' && startMsg.payload.mapSeed > 0, 'match_start must include deterministic mapSeed');
 
   // Verify escaping through West side exit gate on blood_asylum works!
   const internalRooms = (rm as unknown as { rooms: Map<string, { sim: ServerTrialSimulation | null }> }).rooms;
@@ -610,4 +612,77 @@ test('Multi-Map Integrity: all 3 maps have reachable generators/gates, clear spa
   assert.equal(surv.health, 'escaped', 'Survivor must escape through West/East side Exit Gate on Crimson Asylum');
 
   rm.dispose();
+});
+
+test('Dynamic Spawning System: 14 gen nodes -> 7 anti-3-gen, RNG window flips, pallet swaps, chest spread & seed parity', () => {
+  const testSeeds = [101, 2029, 31415, 77777, 98765, 420691, 555123, 888999, 1234567, 9999991];
+
+  for (const baseLayout of MAPS_LIST) {
+    assert.ok(baseLayout.dynamicSpawns, `${baseLayout.id} must define dynamicSpawns`);
+    assert.ok(
+      baseLayout.dynamicSpawns!.generatorNodes.length >= 12 &&
+        baseLayout.dynamicSpawns!.generatorNodes.length <= 15,
+      `${baseLayout.id} must have 12-15 generator candidate nodes`,
+    );
+    assert.ok(baseLayout.dynamicSpawns!.chestNodes.length >= 6, `${baseLayout.id} must have >= 6 chest nodes`);
+    assert.ok(baseLayout.dynamicSpawns!.windowSwapGroups.length >= 3, `${baseLayout.id} must have >= 3 window flip groups`);
+    assert.ok(baseLayout.dynamicSpawns!.palletChoiceGroups.length >= 6, `${baseLayout.id} must have >= 6 RNG pallet blocks`);
+
+    const genSignatures = new Set<string>();
+    const windowSignatures = new Set<string>();
+    const palletSignatures = new Set<string>();
+    const chestSignatures = new Set<string>();
+
+    for (const seed of testSeeds) {
+      const resolvedA = getDynamicMapLayout(baseLayout.id, seed);
+      const resolvedB = getDynamicMapLayout(baseLayout.id, seed);
+      assert.deepEqual(resolvedA.generators, resolvedB.generators);
+      assert.deepEqual(resolvedA.windows, resolvedB.windows);
+      assert.deepEqual(resolvedA.pallets, resolvedB.pallets);
+      assert.deepEqual(resolvedA.chests, resolvedB.chests);
+
+      assert.equal(resolvedA.generators.length, 7);
+      assert.equal(resolvedA.chests.length, 3);
+      assert.equal(resolvedA.pallets.length, 11);
+      assert.equal(resolvedA.windows.length, 7);
+
+      const metrics = evaluateThreeGenSpread(resolvedA.generators);
+      assert.ok(
+        metrics.minPairDistance >= 15.0,
+        `${baseLayout.id} seed=${seed} minPairDistance too tight: ${metrics.minPairDistance.toFixed(2)}m`,
+      );
+      assert.ok(
+        metrics.minTrianglePerimeter >= 52.0,
+        `${baseLayout.id} seed=${seed} 3-gen triangle perimeter too tight: ${metrics.minTrianglePerimeter.toFixed(2)}m`,
+      );
+      assert.ok(
+        metrics.minTriangleMaxEdge >= 20.0,
+        `${baseLayout.id} seed=${seed} 3-gen cluster diameter too tight: ${metrics.minTriangleMaxEdge.toFixed(2)}m`,
+      );
+
+      genSignatures.add(resolvedA.generators.map((g) => `${g.x},${g.z}`).sort().join('|'));
+      windowSignatures.add(resolvedA.windows.map((w) => `${w.cx},${w.cz}`).sort().join('|'));
+      palletSignatures.add(resolvedA.pallets.map((p) => `${p.cx},${p.cz},${p.rotY.toFixed(2)}`).sort().join('|'));
+      chestSignatures.add(resolvedA.chests.map((c) => `${c.cx},${c.cz}`).sort().join('|'));
+    }
+
+    assert.ok(genSignatures.size >= 4, `${baseLayout.id} generators did not vary across seeds`);
+    assert.ok(windowSignatures.size >= 3, `${baseLayout.id} window flips did not vary across seeds`);
+    assert.ok(palletSignatures.size >= 4, `${baseLayout.id} RNG pallet sub-spawns did not vary across seeds`);
+    assert.ok(chestSignatures.size >= 3, `${baseLayout.id} chest positions did not vary across seeds`);
+
+    for (const seed of [101, 31415, 888999]) {
+      const built = buildHeadlessMap(baseLayout.id, seed);
+      const nav = new NavigationGrid(built.collision);
+      assert.equal(built.collision.isPointBlocked(built.map.killerSpawn.x, built.map.killerSpawn.z, 0.44), false);
+      for (const sp of built.map.survivorSpawns) {
+        assert.equal(built.collision.isPointBlocked(sp.x, sp.z, 0.36), false);
+      }
+      for (const gen of built.map.generators) {
+        const slot = nav.snapToWalkable(gen.repairSlots[0].x, gen.repairSlots[0].z, true);
+        const path = nav.findPath(built.map.killerSpawn.x, built.map.killerSpawn.z, slot.x, slot.z);
+        assert.ok(path.length > 0, `${baseLayout.id} seed=${seed} cannot A* path to ${gen.id} at (${gen.position.x},${gen.position.z})`);
+      }
+    }
+  }
 });

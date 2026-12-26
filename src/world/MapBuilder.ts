@@ -31,7 +31,8 @@ import {
 import { TextureFactory } from '../engine/TextureFactory';
 import type { CollisionWorld } from './CollisionWorld';
 import {
-  getMapLayout,
+  DEFAULT_MAP_SEED,
+  getDynamicMapLayout,
   lookupZoneName,
   type MapLayoutBlueprint,
   type WallMaterialKind,
@@ -39,6 +40,7 @@ import {
 
 export interface BuiltMap {
   id: MapId;
+  seed: number;
   nameTh: string;
   nameEn: string;
   zones: MapZone[];
@@ -197,12 +199,12 @@ export class MapBuilder {
   }
 
   buildMacMillanFoundry(): BuiltMap {
-    return this.buildMap('blackforge');
+    return this.buildMap('blackforge', DEFAULT_MAP_SEED);
   }
 
-  buildMap(mapId: MapId = 'blackforge'): BuiltMap {
+  buildMap(mapId: MapId = 'blackforge', seed: number = DEFAULT_MAP_SEED): BuiltMap {
     this.clearCurrentMap();
-    const layout = getMapLayout(mapId);
+    const layout = getDynamicMapLayout(mapId, seed);
 
     // Apply per-map PBR material color tints
     this.brickMat.color.setHex(layout.theme.brickTint);
@@ -234,6 +236,7 @@ export class MapBuilder {
 
     return {
       id: layout.id,
+      seed,
       nameTh: layout.nameTh,
       nameEn: layout.nameEn,
       zones: this.zones,
@@ -503,7 +506,7 @@ export class MapBuilder {
 
     // Generators
     for (const g of layout.generators) {
-      const { group, pistons, lampLight, bulbMeshes, corruptCage, auraMesh } = createGeneratorModel();
+      const { group, pistons, lampLight, bulbMeshes, spotlightCone, corruptCage, auraMesh } = createGeneratorModel();
       group.position.set(g.x, 0, g.z);
       group.rotation.y = g.rotY;
       root.add(group);
@@ -536,6 +539,7 @@ export class MapBuilder {
         pistons,
         lampLight,
         bulbMeshes,
+        spotlightCone,
         corruptCage,
         repairSlots,
       });

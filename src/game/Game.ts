@@ -21,8 +21,9 @@ import { MultiplayerLobbyUI } from '../ui/MultiplayerLobbyUI';
 import { SandboxHUD } from '../ui/SandboxHUD';
 import { SettingsUI } from '../ui/SettingsUI';
 import { CollisionWorld } from '../world/CollisionWorld';
+import { generateRandomMapSeed } from '../world/DynamicMapSpawner';
 import { type BuiltMap, MapBuilder } from '../world/MapBuilder';
-import { getMapLayout } from '../world/MapLayoutData';
+import { DEFAULT_MAP_SEED, getMapLayout } from '../world/MapLayoutData';
 import { OnlineTrialManager } from './OnlineTrialManager';
 import { PlayerController } from './PlayerController';
 import { TrialManager } from './TrialManager';
@@ -33,6 +34,7 @@ export class Game {
   private collision: CollisionWorld;
   private mapBuilder: MapBuilder;
   private currentMapId: MapId = 'blackforge';
+  private currentMapSeed: number = DEFAULT_MAP_SEED;
   private map: BuiltMap;
   private input: InputManager;
   private sandboxPlayer: PlayerController;
@@ -507,12 +509,14 @@ export class Game {
     void this.startBotTrial(settings);
   }
 
-  private ensureMapLoaded(mapId: MapId): void {
-    if (this.currentMapId === mapId && this.map) {
+  private ensureMapLoaded(mapId: MapId, seed?: number): void {
+    const targetSeed = seed ?? this.currentMapSeed;
+    if (this.currentMapId === mapId && this.currentMapSeed === targetSeed && this.map) {
       return;
     }
-    this.map = this.mapBuilder.buildMap(mapId);
+    this.map = this.mapBuilder.buildMap(mapId, targetSeed);
     this.currentMapId = mapId;
+    this.currentMapSeed = targetSeed;
     this.renderEngine.applyMapTheme(getMapLayout(mapId).theme);
   }
 
@@ -549,7 +553,8 @@ export class Game {
               this.onlineTrialManager = null;
               this.mpClient.leaveRoom();
             }
-            this.ensureMapLoaded(targetMapId);
+            const trialSeed = generateRandomMapSeed();
+            this.ensureMapLoaded(targetMapId, trialSeed);
             this.activeMode = 'trial_bots';
             this.activeTrialSettings = { ...settings, mapId: targetMapId };
             this.summaryShown = false;
@@ -602,8 +607,8 @@ export class Game {
 
     this.hud.showToast(
       settings.playerRole === 'survivor'
-        ? `เริ่มโหมดเล่นกับบอท 4v1 (ฝั่ง Survivor • ระดับ${diffTh}) — ซ่อม Generator ครบ 5 เครื่องแล้วเปิด Exit Gate!`
-        : `เริ่มล่าในบท ${kDef.icon} ${kDef.nameEn} (${kDef.nameTh}) • ${kDef.controlHintTh}`,
+        ? `🎲 สุ่มแผนที่ใหม่ (Seed #${this.currentMapSeed % 100000}) • 7/14 เครื่องปั่นไฟ (Anti-3-Gen) + สุ่มหน้าต่าง/ไม้พาเลท!`
+        : `🎲 สุ่มแผนที่ใหม่ (Seed #${this.currentMapSeed % 100000}) • บท ${kDef.icon} ${kDef.nameEn} (${kDef.nameTh})`,
       4.4,
     );
   }
@@ -632,8 +637,9 @@ export class Game {
       this.onlineTrialManager = null;
     }
     const targetMapId: MapId = payload.mapId ?? 'blackforge';
+    const targetSeed = payload.mapSeed ?? DEFAULT_MAP_SEED;
     const mapMeta = getMapLayout(targetMapId);
-    this.ensureMapLoaded(targetMapId);
+    this.ensureMapLoaded(targetMapId, targetSeed);
     this.activeMode = 'online_trial';
     this.activeTrialSettings = null;
     this.summaryShown = false;
@@ -714,9 +720,8 @@ export class Game {
       this.mpClient.leaveRoom();
     }
 
-    if (mapId) {
-      this.ensureMapLoaded(mapId);
-    }
+    const targetSandboxMap = mapId ?? this.currentMapId;
+    this.ensureMapLoaded(targetSandboxMap, generateRandomMapSeed());
 
     this.activeMode = 'sandbox';
     this.activeTrialSettings = null;

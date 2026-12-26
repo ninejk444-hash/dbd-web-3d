@@ -13,7 +13,7 @@ import type {
 } from '../../src/core/Types';
 import { CollisionWorld } from '../../src/world/CollisionWorld';
 import type { BuiltMap } from '../../src/world/MapBuilder';
-import { getMapLayout, lookupZoneName } from '../../src/world/MapLayoutData';
+import { DEFAULT_MAP_SEED, getDynamicMapLayout, lookupZoneName } from '../../src/world/MapLayoutData';
 
 const DUMMY_OBJ = { position: new THREE.Vector3(), visible: true } as unknown as THREE.Object3D;
 const DUMMY_MESH = { position: new THREE.Vector3(), rotation: { x: 0, y: 0, z: 0 }, visible: true } as unknown as THREE.Mesh;
@@ -21,16 +21,19 @@ const DUMMY_GROUP = { position: new THREE.Vector3(), rotation: { x: 0, y: 0, z: 
 const DUMMY_LIGHT = { color: { setHex: () => undefined }, intensity: 0 } as unknown as THREE.PointLight;
 
 export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: CollisionWorld } {
-  return buildHeadlessMap('blackforge');
+  return buildHeadlessMap('blackforge', DEFAULT_MAP_SEED);
 }
 
 /**
  * Headless Multi-Map & Collision builder for Node.js Authoritative Server.
- * Consumes MapLayoutData directly so colliders, coordinates, IDs, and A* paths match
- * the 3D WebGL client with 100% millimeter precision and zero DOM/WebGL dependencies.
+ * Consumes MapLayoutData + deterministic seed directly so dynamic generators, chests,
+ * flipped windows, swapped pallets, colliders, and A* paths match the 3D WebGL client with 100% millimeter precision.
  */
-export function buildHeadlessMap(mapId: MapId = 'blackforge'): { map: BuiltMap; collision: CollisionWorld } {
-  const layout = getMapLayout(mapId);
+export function buildHeadlessMap(
+  mapId: MapId = 'blackforge',
+  seed: number = DEFAULT_MAP_SEED,
+): { map: BuiltMap; collision: CollisionWorld } {
+  const layout = getDynamicMapLayout(mapId, seed);
   const collision = new CollisionWorld();
   const zones = layout.zones.map((z) => ({ ...z }));
 
@@ -284,6 +287,7 @@ export function buildHeadlessMap(mapId: MapId = 'blackforge'): { map: BuiltMap; 
 
   const map: BuiltMap = {
     id: layout.id,
+    seed,
     nameTh: layout.nameTh,
     nameEn: layout.nameEn,
     zones,

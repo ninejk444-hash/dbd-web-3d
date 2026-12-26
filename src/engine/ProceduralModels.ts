@@ -1464,11 +1464,33 @@ export function createKillerRedStain(): { group: THREE.Group; light: THREE.SpotL
 /**
  * Procedural Generator with PBR Normal + Roughness + Glowing Bulbs (Triggers Bloom!)
  */
+let cachedSpotlightConeTex: THREE.CanvasTexture | null = null;
+function getSpotlightConeTexture(): THREE.CanvasTexture {
+  if (cachedSpotlightConeTex) return cachedSpotlightConeTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+  grad.addColorStop(0.32, 'rgba(255, 255, 255, 0.34)');
+  grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.09)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedSpotlightConeTex = tex;
+  return tex;
+}
+
 export function createGeneratorModel(): {
   group: THREE.Group;
   pistons: THREE.Mesh[];
   lampLight: THREE.PointLight;
   bulbMeshes: THREE.Mesh[];
+  spotlightCone: THREE.Mesh;
   corruptCage: THREE.Group;
   auraMesh: THREE.Object3D;
 } {
@@ -1512,31 +1534,56 @@ export function createGeneratorModel(): {
     pistons.push(p);
   }
 
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 3.8, 10), darkMetal);
-  mast.position.set(0.55, 2.35, 0);
+  // Tall Overhead Guiding Spotlight Mast (4.5m tall — visible above walls across the mist!)
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.06, 4.45, 10), darkMetal);
+  mast.position.set(0.55, 2.68, 0);
   mast.castShadow = true;
   group.add(mast);
 
-  const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.07, 0.07), darkMetal);
-  crossBar.position.set(0.55, 4.2, 0);
+  const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.08, 0.08), darkMetal);
+  crossBar.position.set(0.55, 4.82, 0);
   group.add(crossBar);
 
+  // Twin industrial spotlight reflector hoods pointing downward
+  for (const hx of [-0.28, 0.28]) {
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.18, 8, 1, true), darkMetal);
+    hood.position.set(0.55 + hx, 4.76, 0.06);
+    hood.rotation.x = 0.22;
+    group.add(hood);
+  }
+
   const bulbMeshes: THREE.Mesh[] = [];
-  for (const bx of [-0.32, -0.1, 0.12, 0.34]) {
+  for (const bx of [-0.36, -0.14, 0.14, 0.36]) {
     const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0x452f1c,
-      emissive: 0xff5a1f,
-      emissiveIntensity: 0.95,
-      roughness: 0.25,
+      color: 0x5c3a1e,
+      emissive: 0xff6b24,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
     });
-    const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.18), bulbMat);
-    bulb.position.set(0.55 + bx, 4.2, 0.07);
+    const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.14, 0.18), bulbMat);
+    bulb.position.set(0.55 + bx, 4.74, 0.08);
     group.add(bulb);
     bulbMeshes.push(bulb);
   }
 
-  const lampLight = new THREE.PointLight(0xff7733, 2.1, 13, 1.7);
-  lampLight.position.set(0.55, 4.05, 0.15);
+  // Soft volumetric guiding spotlight shaft piercing down through the horror mist!
+  const spotlightCone = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 2.35, 4.55, 16, 1, true),
+    new THREE.MeshBasicMaterial({
+      map: getSpotlightConeTexture(),
+      color: 0xff8a3d,
+      transparent: true,
+      opacity: 0.15,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  spotlightCone.position.set(0.55, 2.45, 0.08);
+  group.add(spotlightCone);
+
+  const lampLight = new THREE.PointLight(0xff8438, 2.5, 18, 1.55);
+  lampLight.position.set(0.55, 4.48, 0.22);
   group.add(lampLight);
 
   // Corrupt Intervention Entity Claws / Tendrils cage (hidden unless Perk blocks this Gen!)
@@ -1566,7 +1613,7 @@ export function createGeneratorModel(): {
   auraMesh.visible = false;
   group.add(auraMesh);
 
-  return { group, pistons, lampLight, bulbMeshes, corruptCage, auraMesh };
+  return { group, pistons, lampLight, bulbMeshes, spotlightCone, corruptCage, auraMesh };
 }
 
 /**
@@ -1751,10 +1798,10 @@ export function createWindowModel(width = 1.6): {
     roughness: 0.9,
   });
   const chalkMat = new THREE.MeshStandardMaterial({
-    color: 0xe3e8ed,
-    emissive: 0x4c5866,
-    emissiveIntensity: 0.45,
-    roughness: 0.88,
+    color: 0xeef3f8,
+    emissive: 0x7b93ad,
+    emissiveIntensity: 0.72,
+    roughness: 0.82,
   });
 
   const sillWall = new THREE.Mesh(new THREE.BoxGeometry(width, 1.0, 0.38), wallMat);
@@ -1767,9 +1814,16 @@ export function createWindowModel(width = 1.6): {
   ledge.position.y = 1.03;
   group.add(ledge);
 
-  const chalkStrip = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, 0.025, 0.48), chalkMat);
-  chalkStrip.position.y = 1.08;
+  const chalkStrip = new THREE.Mesh(new THREE.BoxGeometry(width * 0.82, 0.032, 0.5), chalkMat);
+  chalkStrip.position.y = 1.09;
   group.add(chalkStrip);
+
+  // Subtle weathered wooden side jambs framing the vaultable opening clearly
+  for (const sx of [-1, 1]) {
+    const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.85, 0.44), woodMat);
+    jamb.position.set(sx * (width * 0.5 - 0.045), 1.98, 0);
+    group.add(jamb);
+  }
 
   const header = new THREE.Mesh(new THREE.BoxGeometry(width, 1.5, 0.38), wallMat);
   header.position.y = 3.55;

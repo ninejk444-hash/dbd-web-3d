@@ -19,6 +19,7 @@ import type {
 import type { AnyPerkId, KillerPerkId, SurvivorPerkId } from '../../src/perks/PerksData';
 import { type AnyScoreCategory, CATEGORY_BP_CAP, type PerkTier, SCORE_CATEGORY_META } from '../../src/progression/ProgressionManager';
 import type { CollisionWorld } from '../../src/world/CollisionWorld';
+import { generateRandomMapSeed } from '../../src/world/DynamicMapSpawner';
 import type { BuiltMap } from '../../src/world/MapBuilder';
 import { buildHeadlessMap } from './HeadlessMap';
 import { EMPTY_INPUT, ServerActor, type ServerBearTrap, type ServerHatchetProjectile } from './ServerActor';
@@ -40,6 +41,7 @@ export interface ServerSimConfig {
   matchId: string;
   roomCode: string;
   mapId?: MapId;
+  mapSeed?: number;
   difficulty: BotDifficulty;
   genRepairSeconds: 60 | 90;
   killerId: KillerId;
@@ -68,6 +70,7 @@ export class ServerTrialSimulation {
   public readonly matchId: string;
   public readonly roomCode: string;
   public readonly mapId: MapId;
+  public readonly mapSeed: number;
   public readonly difficulty: BotDifficulty;
   public readonly genRepairSeconds: 60 | 90;
 
@@ -119,11 +122,12 @@ export class ServerTrialSimulation {
     this.matchId = config.matchId;
     this.roomCode = config.roomCode;
     this.mapId = config.mapId ?? 'blackforge';
+    this.mapSeed = config.mapSeed ?? generateRandomMapSeed();
     this.difficulty = config.difficulty;
     this.genRepairSeconds = config.genRepairSeconds;
     this.onMatchFinished = onMatchFinished;
 
-    const built = buildHeadlessMap(this.mapId);
+    const built = buildHeadlessMap(this.mapId, this.mapSeed);
     this.map = built.map;
     this.collision = built.collision;
     this.nav = new NavigationGrid(this.collision);
@@ -266,6 +270,7 @@ export class ServerTrialSimulation {
       matchId: this.matchId,
       roomCode: this.roomCode,
       mapId: this.mapId,
+      mapSeed: this.mapSeed,
       killerId: this.killer.killerId,
       genRepairSeconds: this.genRepairSeconds,
       difficulty: this.difficulty,

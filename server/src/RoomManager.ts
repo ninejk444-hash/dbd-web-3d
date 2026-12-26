@@ -14,6 +14,7 @@ import type {
 } from '../../src/net/NetProtocol';
 import { ALL_PERKS_MAP, type AnyPerkId, DEFAULT_LOADOUT, type KillerPerkId, type PlayerLoadout, type SurvivorPerkId } from '../../src/perks/PerksData';
 import type { PerkTier } from '../../src/progression/ProgressionManager';
+import { generateRandomMapSeed } from '../../src/world/DynamicMapSpawner';
 import { pickRandomMapId } from '../../src/world/MapLayoutData';
 import { ServerTrialSimulation, type SimParticipantSpec } from './ServerTrialSimulation';
 
@@ -786,6 +787,7 @@ export class RoomManager {
         };
 
     const matchId = `match_${room.roomCode}_${this.matchCounter++}`;
+    const mapSeed = generateRandomMapSeed();
     const chosenMapId: MapId =
       room.settings.mapId === 'random'
         ? pickRandomMapId()
@@ -798,6 +800,7 @@ export class RoomManager {
         matchId,
         roomCode: room.roomCode,
         mapId: chosenMapId,
+        mapSeed,
         difficulty: room.settings.difficulty,
         genRepairSeconds: room.settings.genRepairSeconds,
         killerId: chosenKillerId,

@@ -47,6 +47,7 @@ export interface GeneratorEntity extends WorldInteractable {
   pistons: THREE.Mesh[];
   lampLight: THREE.PointLight;
   bulbMeshes: THREE.Mesh[];
+  spotlightCone?: THREE.Mesh;
   repairSlots: THREE.Vector3[];
   corruptCage?: THREE.Group;
   corruptTimer?: number;
