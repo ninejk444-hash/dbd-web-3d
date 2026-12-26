@@ -1,0 +1,36 @@
+{
+  "name": "dbd-web-3d",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dead by Daylight — Web 3D Asymmetrical Horror Survival Game (Three.js + TypeScript + Authoritative 4v1 Server)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "vite --port 5174 --host",
+    "dev:all": "node scripts/dev-all.mjs",
+    "server": "tsx server/src/index.ts",
+    "server:watch": "tsx watch server/src/index.ts",
+    "build:client": "vite build",
+    "build:server": "esbuild server/src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.mjs",
+    "build": "tsc --noEmit && tsc -p server/tsconfig.json --noEmit && npm run build:client && npm run build:server",
+    "start": "node dist-server/index.mjs",
+    "preview": "vite preview --port 4174",
+    "typecheck": "tsc --noEmit",
+    "typecheck:server": "tsc -p server/tsconfig.json --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "three": "^0.174.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.174.0",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.16",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.3"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "_comment": "ระบบจะสแกนไฟล์ .glb/.gltf/.fbx ในโฟลเดอร์ public/models/ อัตโนมัติเมื่อวางไฟล์ชื่อ survivor.glb / killer.glb หรือสามารถระบุชื่อไฟล์เองในฟิลด์ model ด้านล่างได้",
+  "survivor": {
+    "model": "",
+    "facingOffsetDeg": 0,
+    "heightMeters": 1.72,
+    "animations": {}
+  },
+  "killer": {
+    "model": "",
+    "facingOffsetDeg": 0,
+    "heightMeters": 2.02,
+    "animations": {}
+  }
+}

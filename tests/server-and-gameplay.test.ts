@@ -1,0 +1,537 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { KillerBotAI } from '../src/ai/BotControllers';
+import { NavigationGrid } from '../src/ai/NavigationGrid';
+import { DEFAULT_LOADOUT } from '../src/perks/PerksData';
+import type { ServerToClientMessage } from '../src/net/NetProtocol';
+import { generateBloodwebGraph, OUTFIT_BY_ID, ProgressionManager } from '../src/progression/ProgressionManager';
+import { buildHeadlessMacMillanMap } from '../server/src/HeadlessMap';
+import { type ConnectedClient, RoomManager } from '../server/src/RoomManager';
+import { ServerTrialSimulation, type SimParticipantSpec } from '../server/src/ServerTrialSimulation';
+
+function makeMockClient(
+  id: string,
+  name: string,
+  reconnectToken?: string,
+): { client: ConnectedClient; sent: ServerToClientMessage[] } {
+  const sent: ServerToClientMessage[] = [];
+  const client: ConnectedClient = {
+    id,
+    reconnectToken: reconnectToken ?? `tok_${id}`,
+    name,
+    roomCode: null,
+    send: (msg) => sent.push(msg),
+    lastChatMs: 0,
+  };
+  return { client, sent };
+}
+
+function makeSim(opts?: {
+  killerId?: 'trapper' | 'wraith' | 'huntress' | 'hillbilly';
+  killerPerks?: SimParticipantSpec['perks'];
+  survivorPerks?: SimParticipantSpec['perks'];
+  onFinished?: (payloads: Map<string, unknown>) => void;
+}): ServerTrialSimulation {
+  const killerId = opts?.killerId ?? 'trapper';
+  const survivors: SimParticipantSpec[] = [0, 1, 2, 3].map((i) => ({
+    actorId: `surv_${i + 1}`,
+    name: i === 0 ? 'HumanSurv' : `BotSurv${i + 1}`,
+    role: 'survivor',
+    killerId,
+    isBot: i !== 0,
+    clientId: i === 0 ? 'cli_surv' : null,
+    survivorItem: 'medkit',
+    perks: i === 0 ? (opts?.survivorPerks ?? ['sprint_burst', 'lithe', 'dead_hard', 'kindred']) : [],
+    perkTiers: { sprint_burst: 3, lithe: 3, dead_hard: 3, kindred: 3 },
+    jacketColor: 0x3b5370,
+  }));
+
+  const killer: SimParticipantSpec = {
+    actorId: 'killer_1',
+    name: 'HumanKiller',
+    role: 'killer',
+    killerId,
+    isBot: false,
+    clientId: 'cli_killer',
+    survivorItem: 'none',
+    perks: opts?.killerPerks ?? ['barbecue_and_chilli', 'sloppy_butcher', 'jolt'],
+    perkTiers: { barbecue_and_chilli: 3, sloppy_butcher: 3, jolt: 3 },
+    jacketColor: 0x2a231e,
+  };
+
+  return new ServerTrialSimulation(
+    {
+      matchId: 'test_match_1',
+      roomCode: 'TEST01',
+      difficulty: 'normal',
+      genRepairSeconds: 60,
+      killerId,
+      survivors,
+      killer,
+    },
+    (payloads) => opts?.onFinished?.(payloads),
+  );
+}
+
+test('RoomManager: malformed packets, self-rejoin, live rename, and summary join block', () => {
+  const rm = new RoomManager();
+  const host = makeMockClient('c1', 'HostOne');
+  const guest = makeMockClient('c2', 'GuestTwo');
+  rm.registerClient(host.client);
+  rm.registerClient(guest.client);
+
+  // Create room
+  rm.handleMessage(host.client, {
+    type: 'create_room',
+    playerName: 'HostOne',
+    settings: { difficulty: 'normal', genRepairSeconds: 60, botBackfill: true, isPublic: true },
+    loadout: DEFAULT_LOADOUT,
+    perkTiers: {},
+    preferredRole: 'survivor',
+  });
+  const roomCode = host.client.roomCode!;
+  assert.ok(roomCode && roomCode.length === 6);
+
+  // Self-rejoin must NOT orphan/delete the room!
+  rm.handleMessage(host.client, {
+    type: 'join_room',
+    roomCode,
+    playerName: 'HostOne',
+    loadout: DEFAULT_LOADOUT,
+    perkTiers: {},
+  });
+  assert.equal(host.client.roomCode, roomCode);
+  assert.equal(rm.getStats().rooms, 1);
+
+  // Live rename via hello updates room member name
+  rm.handleMessage(host.client, { type: 'hello', playerName: 'RenamedHost' });
+  const lastRoomMsg = [...host.sent].reverse().find((m) => m.type === 'room_state');
+  assert.ok(lastRoomMsg && lastRoomMsg.type === 'room_state');
+  assert.equal(lastRoomMsg.room.survivorSlots[0].playerName, 'RenamedHost');
+
+  // Invalid select_slot role and malformed input/ping must never throw
+  assert.doesNotThrow(() => {
+    rm.handleMessage(host.client, { type: 'select_slot', role: 'invalid_role' as 'survivor' });
+    rm.handleMessage(host.client, { type: 'ping', clientTime: Number.NaN });
+    rm.handleMessage(host.client, { type: 'input', input: null as never });
+  });
+
+  // Start match -> finish match via direct simulation end -> must NOT crash tickRoom when room.sim becomes null!
+  rm.handleMessage(host.client, { type: 'start_match' });
+  assert.equal(rm.getStats().activeMatches, 1);
+
+  // Access internal room for deterministic end-of-match tick regression test (previously crashed with TypeError on room.sim.finished!)
+  const internalRooms = (rm as unknown as { rooms: Map<string, { sim: ServerTrialSimulation | null; phase: string; snapshotAccumSec: number }> }).rooms;
+  const room = internalRooms.get(roomCode)!;
+  assert.ok(room.sim);
+  for (const s of room.sim.survivors) {
+    s.health = 'escaped';
+  }
+  room.snapshotAccumSec = 0; // Forces the exact branch where room.sim.finished used to throw TypeError!
+  assert.doesNotThrow(() => {
+    (rm as unknown as { tickRoom: (r: unknown) => void }).tickRoom(room);
+  });
+  assert.equal(room.phase, 'summary');
+  assert.equal(room.sim, null);
+
+  // Guest trying to join during 'summary' phase must be rejected (no soft-lock!)
+  rm.handleMessage(guest.client, {
+    type: 'join_room',
+    roomCode,
+    playerName: 'GuestTwo',
+    loadout: DEFAULT_LOADOUT,
+    perkTiers: {},
+  });
+  assert.equal(guest.client.roomCode, null);
+  assert.ok(guest.sent.some((m) => m.type === 'error' && m.code === 'ROOM_SUMMARY'));
+
+  rm.dispose();
+});
+
+test('ServerTrialSimulation: anti-wallhack strips opponent locker, perks & ammo counts', () => {
+  const sim = makeSim({ killerId: 'huntress' });
+  const surv = sim.survivors[0];
+  const mapLockers = (sim as unknown as { map: { lockers: Array<{ id: string; state: string; occupantId: string | null }> } }).map.lockers;
+  const locker = mapLockers[0];
+  locker.state = 'occupied';
+  locker.occupantId = surv.id;
+  surv.insideLockerId = locker.id;
+  surv.position.set(12, 0, -8);
+
+  const killerScoped = sim.buildScopedSnapshotForClient('cli_killer')!;
+  const survSeenByKiller = killerScoped.snapshot.actors.find((a) => a.id === surv.id)!;
+  assert.equal(survSeenByKiller.insideLockerId, 'hidden');
+  assert.equal(survSeenByKiller.y, -50);
+  assert.deepEqual(survSeenByKiller.perks, []);
+  assert.ok(killerScoped.snapshot.lockers.every((l) => l.occupantId === null && l.state === 'empty'));
+
+  const survScoped = sim.buildScopedSnapshotForClient('cli_surv')!;
+  const killerSeenBySurv = survScoped.snapshot.actors.find((a) => a.id === 'killer_1')!;
+  assert.equal(killerSeenBySurv.hatchets, 0);
+  assert.deepEqual(killerSeenBySurv.perks, []);
+});
+
+test('ServerTrialSimulation: Skill Check cancel applies -8% regression and Dying-ally heal check modifies recoverProgress', () => {
+  const sim = makeSim();
+  const surv = sim.survivors[0];
+  const mapGens = (sim as unknown as { map: { generators: Array<{ id: string; progress: number; state: string; position: { x: number; z: number } }> } }).map.generators;
+  const gen = mapGens[0];
+  gen.state = 'incomplete';
+  gen.progress = 0.5;
+
+  // Position survivor next to gen and simulate repairing on tick 1
+  surv.position.set(gen.position.x + 1.0, 0, gen.position.z);
+  sim.receiveInput('cli_surv', {
+    seq: 1, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: false, crouch: false, interact: true, secondary: false, useItem: false, attack: false,
+  });
+  sim.step(0.033);
+  assert.equal(surv.repairingGenId, gen.id);
+
+  // Force an active generator Skill Check, then let go of interact on tick 2 -> MUST miss & regress gen!
+  const sc = surv.skillCheck as unknown as { active: boolean; kind: string; needleDeg: number };
+  sc.active = true;
+  sc.kind = 'generator';
+  sc.needleDeg = 40;
+  const progressBeforeCancel = gen.progress;
+
+  sim.receiveInput('cli_surv', {
+    seq: 2, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  sim.step(0.033);
+  assert.ok(gen.progress < progressBeforeCancel - 0.07, `Expected >=7% gen regression on cancel, got ${progressBeforeCancel} -> ${gen.progress}`);
+
+  // Dying-ally heal Skill Check modifies recoverProgress (not healProgress)
+  const ally = sim.survivors[1];
+  ally.health = 'dying';
+  ally.recoverProgress = 0.4;
+  ally.healProgress = 0;
+  surv.healingTargetId = ally.id;
+  (sim as unknown as { handleSkillCheckOutcome: (a: unknown, k: 'heal', o: 'great') => void }).handleSkillCheckOutcome(surv, 'heal', 'great');
+  assert.ok(ally.recoverProgress > 0.45);
+  assert.equal(ally.healProgress, 0);
+});
+
+test('ServerTrialSimulation: Sloppy Butcher Hemorrhage, BBQ Stage 3, Wraith Cloak guard, Hillbilly 144Hz Bump & Dying Exit Gate', () => {
+  // 1. Sloppy Butcher Hemorrhage does NOT drain while being healed, DOES drain when idle
+  const sim = makeSim();
+  const surv = sim.survivors[0];
+  const ally = sim.survivors[1];
+  ally.health = 'injured';
+  ally.mangledTimer = 40;
+  ally.healProgress = 0.5;
+  ally.position.set(0, 0, 0);
+  surv.position.set(0.8, 0, 0);
+  sim.receiveInput('cli_surv', {
+    seq: 1, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: false, crouch: false, interact: true, secondary: false, useItem: false, attack: false,
+  });
+  sim.step(0.05);
+  assert.ok(ally.healProgress > 0.5, 'Healing progress must advance while actively healing under Mangled/Hemorrhage');
+
+  const progressAfterHeal = ally.healProgress;
+  sim.receiveInput('cli_surv', {
+    seq: 2, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  sim.step(0.05);
+  assert.ok(ally.healProgress < progressAfterHeal, 'Hemorrhage should regress healProgress once healing stops');
+
+  // 2. Barbecue & Chilli triggers even on Stage 3 (death) hooks!
+  const mapHooks = (sim as unknown as { map: { hooks: Array<{ id: string; state: string; hookPoint: { x: number; z: number }; position: { x: number; z: number }; rotationY: number }> } }).map.hooks;
+  const hook = mapHooks[0];
+  surv.hookStages = 2; // Next hook is Stage 3!
+  // Put ally > 28m away from hook
+  ally.position.set(hook.position.x + 35, 0, hook.position.z);
+  (sim as unknown as { placeSurvivorOnHook: (s: unknown, h: unknown) => void }).placeSurvivorOnHook(surv, hook);
+  assert.ok((sim as unknown as { bbqAuraTimer: number }).bbqAuraTimer > 0, 'BBQ & Chilli must trigger on 3rd Hook!');
+
+  // 3. Dying (crawling) Survivor can escape through an Open Exit Gate!
+  const simGate = makeSim();
+  const crawler = simGate.survivors[0];
+  const mapGates = (simGate as unknown as { map: { exitGates: Array<{ state: string; mesh: { position: { x: number; z: number } } }> } }).map.exitGates;
+  const gate = mapGates[0];
+  (simGate as unknown as { gatesPowered: boolean }).gatesPowered = true;
+  gate.state = 'open';
+  crawler.health = 'dying';
+  crawler.position.set(gate.mesh.position.x, 0, gate.mesh.position.z);
+  simGate.receiveInput('cli_surv', {
+    seq: 1, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+    sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  simGate.step(0.033);
+  assert.equal(crawler.health, 'escaped', 'Crawling survivor must be able to escape through an open Exit Gate');
+
+  // 4. Wraith Cloaked interaction guard blocks picking up downed survivors while cloaked
+  const simWraith = makeSim({ killerId: 'wraith' });
+  simWraith.killer.isCloaked = true;
+  const downed = simWraith.survivors[0];
+  downed.health = 'dying';
+  downed.position.set(simWraith.killer.position.x + 0.8, 0, simWraith.killer.position.z);
+  const acted = (simWraith as unknown as { tryKillerContextAction: (k: unknown) => boolean }).tryKillerContextAction(simWraith.killer);
+  assert.equal(acted, false, 'Cloaked Wraith must not pick up downed survivors while invisible');
+
+  // 5. Hillbilly Wall Bump works at 144Hz (dt = 1/144)
+  const simBilly = makeSim({ killerId: 'hillbilly' });
+  simBilly.killer.chainsawSprinting = true;
+  simBilly.killer.chainsawYaw = 0; // +Z directly into outer perimeter wall
+  simBilly.killer.position.set(0, 0, 41.55);
+  simBilly.receiveInput('cli_killer', {
+    seq: 1, yaw: Math.PI, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+  });
+  simBilly.step(1 / 144);
+  assert.ok(simBilly.killer.chainsawBumpTimer > 0, 'Hillbilly must trigger Wall Bump even at 144 FPS!');
+});
+
+test('ProgressionManager: Bloodweb caps perks per level and resolves item consumption/extraction', () => {
+  const graphLv1 = generateBloodwebGraph('survivor', 1, {
+    sprint_burst: 1, kindred: 1, windows_of_opportunity: 1, bond: 1, lithe: 1, dead_hard: 1,
+    barbecue_and_chilli: 1, sloppy_butcher: 1, corrupt_intervention: 1, jolt: 1, bitter_murmur: 1,
+  });
+  const perkNodesLv1 = graphLv1.nodes.filter((n) => n.kind === 'perk');
+  assert.ok(perkNodesLv1.length <= 2, `Expected <=2 perks on Lv1 Bloodweb, got ${perkNodesLv1.length}`);
+
+  const pm = new ProgressionManager();
+  const startMedkits = pm.getItemStock('medkit');
+  const startKeys = pm.getItemStock('key');
+
+  // Escaped with brought item intact -> stock unchanged
+  pm.resolveMatchItemInventory({ broughtItem: 'medkit', finalItem: 'medkit', escaped: true, depleted: false });
+  assert.equal(pm.getItemStock('medkit'), startMedkits);
+
+  // Sacrificed with brought item -> consumes 1
+  pm.resolveMatchItemInventory({ broughtItem: 'medkit', finalItem: 'medkit', escaped: false, depleted: false });
+  assert.equal(pm.getItemStock('medkit'), startMedkits - 1);
+
+  // Escaped with a Skeleton Key looted from a chest -> adds +1 key to inventory!
+  pm.resolveMatchItemInventory({ broughtItem: 'none', finalItem: 'key', escaped: true, depleted: false });
+  assert.equal(pm.getItemStock('key'), startKeys + 1);
+});
+
+test('KillerBotAI: Trapper continues placing trap at 120 FPS and Blinded Killer does not aimbot lunge', () => {
+  const built = buildHeadlessMacMillanMap();
+  const nav = new NavigationGrid(built.collision);
+  const sim = makeSim({ killerId: 'trapper' });
+  const bot = new KillerBotAI();
+
+  // Trapper mid-place after 1 frame at 120 FPS (progress ~0.0052) must keep holding useItem!
+  sim.killer.trapsCarried = 2;
+  sim.killer.trapPlaceProgress = 0.0052;
+  for (const s of sim.survivors) s.position.set(-40, 0, -40);
+  sim.killer.position.set(35, 0, 35);
+
+  const ctx = {
+    map: built.map,
+    collision: built.collision,
+    nav,
+    survivors: sim.survivors as unknown as never[],
+    killer: sim.killer as unknown as never,
+    gensCompleted: 0,
+    gatesPowered: false,
+    openHatch: null,
+    egcActive: false,
+    trackingHints: [],
+    difficulty: 'normal' as const,
+    assignedRescuerId: null,
+    bearTraps: [],
+  };
+
+  const trapIntent = bot.update(1 / 120, sim.killer as unknown as never, ctx);
+  assert.equal(trapIntent.useItem, true, 'Trapper Bot must continue placing trap at 120 FPS');
+
+  // Blinded Killer Bot must NOT lunge even when Survivor stands right in front
+  sim.killer.trapPlaceProgress = 0;
+  sim.killer.blindTimer = 1.8;
+  sim.survivors[0].position.set(sim.killer.position.x + 1.0, 0, sim.killer.position.z);
+  const blindIntent = bot.update(1 / 60, sim.killer as unknown as never, ctx);
+  assert.equal(blindIntent.attack, false, 'Blinded Killer Bot must not aimbot melee lunge');
+});
+
+test('ProgressionManager: Shards Shop (3D outfits, BP bundle, Shrine upgrade) and Match History', () => {
+  const pm = new ProgressionManager();
+  assert.equal(pm.getProfile().iridescentShards, 250);
+
+  // Fresh player with 250 Shards cannot buy 600-Shard legendary outfit yet
+  const tooEarly = pm.unlockOrEquipOutfit('entity_void');
+  assert.equal(tooEarly.ok, false);
+
+  // 1. Record match history entry & earn Shards through legitimate progression APIs
+  const reward = pm.recordTrialCompletion({
+    role: 'survivor',
+    categoryTotals: { objectives: 3200, survival: 5000, altruism: 1500, boldness: 1200 },
+    escaped: true,
+    sacrificedCount: 1,
+    gensCompleted: 5,
+    totalHooks: 3,
+    mode: 'online',
+    killerId: 'huntress',
+    isVictory: true,
+    outcomeTitleTh: 'หลบหนีสำเร็จ',
+    escapedCount: 3,
+  });
+  assert.ok(reward.shardsEarned > 0);
+  const history = pm.getProfile().matchHistory;
+  assert.equal(history.length, 1);
+  assert.equal(history[0].mode, 'online');
+  assert.equal(history[0].killerId, 'huntress');
+  assert.equal(history[0].isVictory, true);
+  assert.equal(history[0].escapedCount, 3);
+  assert.equal(history[0].totalBpEarned, reward.totalBpEarned);
+
+  // Earn extra Shards via Tutorial drills (+100 Shards each, +600 total)
+  for (let i = 1; i <= 6; i++) {
+    pm.grantTutorialReward(`drill_test_${i}`, 1000);
+  }
+  const shardsBeforeShop = pm.getProfile().iridescentShards;
+  const bpBeforeShop = pm.getProfile().bloodpoints;
+  assert.ok(shardsBeforeShop >= 900);
+
+  // 2. Unlock & equip 3D Survivor outfit (crimson_leather = 200 Shards)
+  const buyOutfit = pm.unlockOrEquipOutfit('crimson_leather');
+  assert.equal(buyOutfit.ok, true);
+  assert.equal(buyOutfit.purchased, true);
+  assert.equal(pm.getProfile().equippedOutfit, 'crimson_leather');
+  assert.equal(pm.getEquippedOutfitColor(), OUTFIT_BY_ID.crimson_leather.colorHex);
+  assert.equal(pm.getProfile().iridescentShards, shardsBeforeShop - OUTFIT_BY_ID.crimson_leather.shardCost);
+
+  // Re-equipping an already-owned outfit must be free
+  const shardsAfterUnlock = pm.getProfile().iridescentShards;
+  const reEquip = pm.unlockOrEquipOutfit('crimson_leather');
+  assert.equal(reEquip.ok, true);
+  assert.equal(reEquip.purchased, false);
+  assert.equal(pm.getProfile().iridescentShards, shardsAfterUnlock);
+
+  // 3. Exchange 250 Shards -> +15,000 BP
+  const bpSwap = pm.exchangeShardsForBp(250, 15000);
+  assert.equal(bpSwap.ok, true);
+  assert.equal(pm.getProfile().bloodpoints, bpBeforeShop + 15000);
+  assert.equal(pm.getProfile().iridescentShards, shardsAfterUnlock - 250);
+
+  // 4. Shrine of Secrets Perk +1 Tier (400 Shards)
+  const tiersBefore = Object.values(pm.getProfile().perkTiers).reduce((a, b) => a + b, 0);
+  const shrine = pm.purchaseShrinePerkUpgrade(400);
+  assert.equal(shrine.ok, true);
+  const tiersAfter = Object.values(pm.getProfile().perkTiers).reduce((a, b) => a + b, 0);
+  assert.equal(tiersAfter, tiersBefore + 1);
+
+  // 5. Reject outfit purchase when remaining Shards < 600 (entity_void)
+  assert.ok(pm.getProfile().iridescentShards < OUTFIT_BY_ID.entity_void.shardCost);
+  const tooExpensive = pm.unlockOrEquipOutfit('entity_void');
+  assert.equal(tooExpensive.ok, false);
+});
+
+test('RoomManager: Host kick_member removes guest and blocks non-Host kicks', () => {
+  const rm = new RoomManager();
+  const host = makeMockClient('h1', 'HostLeader');
+  const guest = makeMockClient('g1', 'GuestPlayer');
+  rm.registerClient(host.client);
+  rm.registerClient(guest.client);
+
+  rm.handleMessage(host.client, {
+    type: 'create_room',
+    playerName: 'HostLeader',
+    settings: { difficulty: 'normal', genRepairSeconds: 60, botBackfill: true, isPublic: true },
+    loadout: DEFAULT_LOADOUT,
+    perkTiers: {},
+    preferredRole: 'survivor',
+  });
+  const roomCode = host.client.roomCode!;
+  rm.handleMessage(guest.client, {
+    type: 'join_room',
+    roomCode,
+    playerName: 'GuestPlayer',
+    loadout: DEFAULT_LOADOUT,
+    perkTiers: {},
+  });
+  assert.equal(guest.client.roomCode, roomCode);
+
+  // Non-host attempting to kick host must fail
+  rm.handleMessage(guest.client, { type: 'kick_member', targetClientId: 'h1' });
+  assert.equal(host.client.roomCode, roomCode);
+  assert.ok(guest.sent.some((m) => m.type === 'error' && m.code === 'NOT_HOST'));
+
+  // Host kicking guest succeeds and sends kicked + room_left
+  rm.handleMessage(host.client, { type: 'kick_member', targetClientId: 'g1' });
+  assert.equal(guest.client.roomCode, null);
+  assert.ok(guest.sent.some((m) => m.type === 'kicked'));
+  assert.ok(guest.sent.some((m) => m.type === 'room_left'));
+  const latestRoom = [...host.sent].reverse().find((m) => m.type === 'room_state');
+  assert.ok(latestRoom && latestRoom.type === 'room_state');
+  assert.equal(latestRoom.room.humanCount, 1);
+
+  rm.dispose();
+});
+
+test('RoomManager & ServerTrialSimulation: 25s disconnect grace & auto-reconnect reclaims actor from bot', () => {
+  const rm = new RoomManager();
+  const host = makeMockClient('c_orig', 'ReconnectHero', 'tok_secret_reclaim');
+  rm.registerClient(host.client);
+
+  rm.handleMessage(host.client, {
+    type: 'create_room',
+    playerName: 'ReconnectHero',
+    settings: { difficulty: 'normal', genRepairSeconds: 60, botBackfill: true, isPublic: false },
+    loadout: DEFAULT_LOADOUT,
+    perkTiers: {},
+    preferredRole: 'survivor',
+  });
+  const roomCode = host.client.roomCode!;
+  rm.handleMessage(host.client, { type: 'start_match' });
+
+  const internalRooms = (rm as unknown as { rooms: Map<string, { sim: ServerTrialSimulation | null; hostClientId: string }> }).rooms;
+  const room = internalRooms.get(roomCode)!;
+  assert.ok(room.sim);
+  const surv1 = room.sim.survivors[0];
+  assert.equal(surv1.isBot, false);
+  assert.equal(surv1.ownerClientId, 'c_orig');
+
+  // Unexpected disconnect -> room stays alive during 25s grace window & bot takes over surv_1
+  rm.unregisterClient('c_orig');
+  assert.equal(rm.getStats().rooms, 1);
+  assert.equal(rm.getStats().activeMatches, 1);
+  assert.equal(surv1.isBot, true);
+  assert.equal(surv1.ownerClientId, null);
+
+  // Bot ticks simulation cleanly while human is reconnecting
+  assert.doesNotThrow(() => {
+    room.sim!.step(0.033);
+    room.sim!.step(0.033);
+  });
+
+  // Human reconnects on a brand-new WebSocket client using previous reconnectToken
+  const rejoined = makeMockClient('c_rejoined', 'ReconnectHero', 'tok_next_session');
+  rm.registerClient(rejoined.client);
+  rm.handleMessage(rejoined.client, {
+    type: 'reconnect',
+    token: 'tok_secret_reclaim',
+    playerName: 'ReconnectHero',
+  });
+
+  assert.equal(rejoined.client.roomCode, roomCode);
+  assert.equal(room.hostClientId, 'c_rejoined');
+  assert.equal(surv1.isBot, false);
+  assert.equal(surv1.ownerClientId, 'c_rejoined');
+  assert.ok(
+    rejoined.sent.some((m) => m.type === 'match_start' && m.payload.localActorId === surv1.id),
+    'Reconnecting client must receive match_start bound to reclaimed actor',
+  );
+  assert.ok(
+    rejoined.sent.some((m) => m.type === 'state_snapshot'),
+    'Reconnecting client must receive immediate state_snapshot',
+  );
+
+  // Replaying an already-used token must be rejected
+  const intruder = makeMockClient('c_replay', 'ReplayBot', 'tok_other');
+  rm.registerClient(intruder.client);
+  rm.handleMessage(intruder.client, {
+    type: 'reconnect',
+    token: 'tok_secret_reclaim',
+    playerName: 'ReplayBot',
+  });
+  assert.equal(intruder.client.roomCode, null);
+  assert.ok(intruder.sent.some((m) => m.type === 'error' && m.code === 'RECONNECT_EXPIRED'));
+
+  rm.dispose();
+});

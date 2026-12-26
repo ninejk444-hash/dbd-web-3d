@@ -1,0 +1,12 @@
+{
+  "name": "dbd-web-3d-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dead by Daylight Web 3D — Phase 9 Authoritative 4v1 Multiplayer WebSocket Server",
+  "scripts": {
+    "dev": "npx tsx watch src/index.ts",
+    "start": "npx tsx src/index.ts",
+    "typecheck": "npx tsc -p tsconfig.json --noEmit"
+  }
+}

@@ -1,0 +1,4642 @@
+import * as THREE from 'three';
+import { type BotIntent, type BotWorldContext, KillerBotAI, SurvivorBotAI } from '../ai/BotControllers';
+import { NavigationGrid } from '../ai/NavigationGrid';
+import type { HeartbeatVisualState, SpatialAudio } from '../audio/SpatialAudio';
+import { GAME_CONFIG, type GameRole, type KillerId, type MovementStance, type TrialSettings } from '../core/GameConfig';
+import type { ParticleDensity } from '../core/SettingsManager';
+import type {
+  BearTrapEntity,
+  ExitGateEntity,
+  GeneratorEntity,
+  HatchetProjectile,
+  HatchSpotEntity,
+  HookEntity,
+  PalletEntity,
+  PlayerCommand,
+  SkillCheckSnapshot,
+  SurvivorHudCard,
+  TrialSummary,
+} from '../core/Types';
+import type { CharacterAssetManager, LoadedCharacterAsset } from '../engine/CharacterAssetManager';
+import {
+  createBearTrapModel,
+  createHatchetProjectileModel,
+  createKillerViewModelById,
+  disposeObject3D,
+  type KillerViewModelBundle,
+} from '../engine/ProceduralModels';
+import { ITEM_BY_ID, pickRandomChestItem, type SurvivorItemId } from '../items/ItemsData';
+import { KILLER_BY_ID } from '../killers/KillersData';
+import { ALL_PERKS_MAP, type AnyPerkId, type KillerPerkId, type SurvivorPerkId } from '../perks/PerksData';
+import {
+  type AnyScoreCategory,
+  CATEGORY_BP_CAP,
+  type PerkTier,
+  type ProgressionManager,
+  SCORE_CATEGORY_META,
+  type ScoreFeedEvent,
+} from '../progression/ProgressionManager';
+import {
+  TUTORIAL_DRILL_BY_ID,
+  type TutorialHudSnapshot,
+  type TutorialStepState,
+} from '../progression/TutorialDrills';
+import type { CollisionWorld } from '../world/CollisionWorld';
+import type { BuiltMap } from '../world/MapBuilder';
+import { CameraFeelController } from './CameraFeelController';
+import { CharacterActor } from './CharacterActor';
+import { SkillCheckSystem } from './SkillCheckSystem';
+import { VisualEffects } from './VisualEffects';
+
+export interface ActiveActionHud {
+  label: string;
+  progress: number; // 0..1
+}
+
+export interface PerkHudStatus {
+  id: AnyPerkId;
+  icon: string;
+  nameEn: string;
+  nameTh: string;
+  tier: PerkTier;
+  active: boolean;
+  cooldownSec: number;
+  ready: boolean;
+}
+
+export interface KillerPowerHud {
+  killerId: KillerId;
+  killerNameEn: string;
+  killerNameTh: string;
+  icon: string;
+  powerNameTh: string;
+  countText: string;
+  statusText: string;
+  chargePct: number;
+  overdriveActive: boolean;
+  hintTh: string;
+}
+
+export interface TrialHudSnapshot {
+  playerRole: GameRole;
+  killerId: KillerId;
+  killerPowerHud: KillerPowerHud;
+  spectatingName: string | null;
+  gensRemaining: number;
+  gensTotal: number;
+  gatesPowered: boolean;
+  egcActive: boolean;
+  egcRemaining: number;
+  egcSlowed: boolean;
+  hatchState: 'hidden' | 'open' | 'closed';
+  localAntiCampProgress: number;
+  canSelfUnhook: boolean;
+  localHookHud: {
+    stage: 1 | 2 | 3;
+    remainingSec: number;
+    maxSec: number;
+    totalLifeFrac: number;
+    attemptProgress: number;
+    canAttemptEscape: boolean;
+    canSelfUnhook: boolean;
+    ascending: boolean;
+  } | null;
+  equippedItem: SurvivorItemId;
+  itemCharges: number;
+  itemMaxCharges: number;
+  perksHud: PerkHudStatus[];
+  exhaustedSec: number;
+  mangledSec: number;
+  enduranceActive: boolean;
+  killerBlindedAlpha: number;
+  survivors: SurvivorHudCard[];
+  playerStance: MovementStance;
+  playerSpeed: number;
+  playerHealth: string;
+  playerInChase: boolean;
+  bloodlustTier: number;
+  terrorIntensity: number;
+  lullabyIntensity: number;
+  heartbeat: HeartbeatVisualState;
+  survivorChestScreen: { x: number; y: number; visible: boolean } | null;
+  zoneName: string;
+  x: number;
+  z: number;
+  promptTitle: string | null;
+  promptSub: string | null;
+  activeAction: ActiveActionHud | null;
+  skillCheck: SkillCheckSnapshot;
+  scoreFeed: ScoreFeedEvent[];
+  totalBpThisTrial: number;
+  tutorialHud: TutorialHudSnapshot | null;
+  summary: TrialSummary | null;
+  onlineInfo?: {
+    roomCode: string;
+    pingMs: number;
+    humanCount: number;
+  };
+}
+
+const SURVIVOR_ROSTER = [
+  { name: 'Dwight', color: 0x3b5370 },
+  { name: 'Meg', color: 0x7c3238 },
+  { name: 'Claudette', color: 0x395c44 },
+  { name: 'Jake', color: 0x6f5830 },
+];
+
+export class TrialManager {
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private collision: CollisionWorld;
+  private map: BuiltMap;
+  private audio: SpatialAudio;
+  private assetManager: CharacterAssetManager;
+  private progression: ProgressionManager;
+  private nav: NavigationGrid;
+  private vfx: VisualEffects;
+  private skillCheck: SkillCheckSystem;
+
+  private settings: TrialSettings;
+  private survivors: CharacterActor[] = [];
+  private killer!: CharacterActor;
+  private localActor!: CharacterActor;
+  private spectateIndex = 0;
+
+  private survivorBots = new Map<string, SurvivorBotAI>();
+  private killerBot = new KillerBotAI();
+  private killerViewModel: KillerViewModelBundle;
+
+  // Phase 6: Killer Power World Entities
+  private bearTraps: BearTrapEntity[] = [];
+  private hatchets: HatchetProjectile[] = [];
+  private hatchetWindupChimed = false;
+  private nextHatchetId = 1;
+
+  private gensCompleted = 0;
+  private gatesPowered = false;
+  private egcActive = false;
+  private egcRemaining: number = GAME_CONFIG.ENDGAME_COLLAPSE_SECONDS;
+  private egcSlowed = false;
+  private egcKills = 0;
+  private activeHatch: HatchSpotEntity | null = null;
+  private hatchEscaped = false;
+  private totalHooks = 0;
+  private palletStuns = 0;
+  private trialElapsed = 0;
+  private trialFinished = false;
+  private summary: TrialSummary | null = null;
+  private auraDebugOverride = false;
+
+  // Phase 5: Perk timers & reveal trackers
+  private corruptRemaining = 0;
+  private bbqAuraTimer = 0;
+  private bbqRevealIds = new Set<string>();
+  private bitterMurmurTimer = 0;
+  private bitterRevealIds = new Set<string>();
+
+  // Phase 7: Real-Time Bloodpoints (4 Categories/Side) & Interactive Tutorial Drills
+  private scoreTotals: Partial<Record<AnyScoreCategory, number>> = {};
+  private scoreFeed: ScoreFeedEvent[] = [];
+  private nextScoreEventId = 1;
+  private bpChaseTimer = 0;
+  private bpRepairProgressBucket = 0;
+  private tutorialSteps: TutorialStepState[] = [];
+  private tutorialCompleted = false;
+
+  // Local player UI feedback state
+  private localActiveAction: ActiveActionHud | null = null;
+  private localPromptTitle: string | null = null;
+  private localPromptSub: string | null = null;
+  private localRepairingGenId: string | null = null;
+  private prevLocalRepairingGenId: string | null = null;
+  private localHealingTargetId: string | null = null;
+  private prevLocalHealingTargetId: string | null = null;
+  private localBroughtItem: SurvivorItemId = 'none';
+  private localItemDepleted = false;
+  private camFeel = new CameraFeelController();
+  private animClock = 0;
+  private onToast: (msg: string, duration?: number) => void;
+
+  // Temp audio vectors & Phase 8 VFX timers
+  private camForward = new THREE.Vector3();
+  private camUp = new THREE.Vector3(0, 1, 0);
+  private genSparkEmitTimer = 0;
+  private cloakSmokeTimer = 0;
+
+  constructor(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    collision: CollisionWorld,
+    map: BuiltMap,
+    audio: SpatialAudio,
+    assetManager: CharacterAssetManager,
+    progression: ProgressionManager,
+    settings: TrialSettings,
+    customSurvivorTemplate: LoadedCharacterAsset | null,
+    customKillerTemplate: LoadedCharacterAsset | null,
+    onToast: (msg: string, duration?: number) => void,
+  ) {
+    this.scene = scene;
+    this.camera = camera;
+    this.collision = collision;
+    this.map = map;
+    this.audio = audio;
+    this.assetManager = assetManager;
+    this.progression = progression;
+    this.settings = settings;
+    this.onToast = onToast;
+
+    this.vfx = new VisualEffects(scene);
+    this.vfx.setViewerIsKiller(settings.playerRole === 'killer');
+    this.resetWorldInteractables();
+    this.nav = new NavigationGrid(collision);
+
+    this.killerViewModel = createKillerViewModelById(settings.killerId);
+    this.killerViewModel.root.visible = settings.playerRole === 'killer';
+    this.camera.add(this.killerViewModel.root);
+
+    this.skillCheck = new SkillCheckSystem({
+      onWarning: () => this.audio.playSkillCheckWarning(),
+      onResult: (kind, outcome) => this.handleLocalSkillCheckOutcome(kind, outcome),
+    });
+
+    this.spawnAllActors(customSurvivorTemplate, customKillerTemplate);
+    this.initTutorialDrillIfNeeded();
+  }
+
+  private getPerkTier(id: AnyPerkId): PerkTier {
+    return this.progression.getPerkTier(id);
+  }
+
+  private getExhaustedDuration(id: AnyPerkId): number {
+    const t = this.getPerkTier(id);
+    return t === 3 ? 40 : t === 2 ? 45 : 50;
+  }
+
+  private awardBP(category: AnyScoreCategory, amount: number, labelTh: string): void {
+    if (this.trialFinished) return;
+    if (SCORE_CATEGORY_META[category].role !== this.settings.playerRole) return;
+    const current = this.scoreTotals[category] ?? 0;
+    const granted = Math.min(CATEGORY_BP_CAP - current, Math.round(amount));
+    if (granted <= 0) return;
+    this.scoreTotals[category] = current + granted;
+    this.scoreFeed.unshift({
+      id: this.nextScoreEventId++,
+      category,
+      labelTh,
+      amount: granted,
+      age: 0,
+    });
+    if (this.scoreFeed.length > 5) {
+      this.scoreFeed.pop();
+    }
+  }
+
+  private initTutorialDrillIfNeeded(): void {
+    const drillId = this.settings.tutorialDrillId;
+    if (!drillId) return;
+    const def = TUTORIAL_DRILL_BY_ID[drillId];
+    this.tutorialSteps = def.steps.map((s) => ({
+      id: s.id,
+      labelTh: s.labelTh,
+      current: 0,
+      target: s.target,
+      done: false,
+    }));
+
+    if (drillId === 'beginner') {
+      // Place an injured ally nearby so beginner can practice Healing right away!
+      const ally = this.survivors.find((s) => s.isBot);
+      if (ally) {
+        ally.health = 'injured';
+        const near = this.nav.snapToWalkable(this.localActor.position.x + 3.2, this.localActor.position.z - 2.4, true);
+        ally.position.set(near.x, 0, near.z);
+      }
+    } else if (drillId === 'intermediate') {
+      // Bring Killer closer to Foundry loops & ensure Survivor has an item to practice with!
+      const kPos = this.nav.snapToWalkable(this.localActor.position.x + 11, this.localActor.position.z - 9, true);
+      this.killer.position.set(kPos.x, 0, kPos.z);
+      if (this.localActor.equippedItem === 'none') {
+        this.localActor.equipItem('flashlight');
+      }
+    } else if (drillId === 'advanced') {
+      // Clear Corrupt Intervention so pre-completed & 60%-progressed training gens are never locked!
+      if (this.corruptRemaining > 0) {
+        this.unblockCorruptGenerators();
+      }
+      // Pre-complete 4 Generators so Killer practices late-game pressure & Endgame!
+      let done = 0;
+      for (const gen of this.map.generators) {
+        if (done < 4) {
+          gen.state = 'completed';
+          gen.progress = 1;
+          gen.corruptTimer = 0;
+          if (gen.corruptCage) gen.corruptCage.visible = false;
+          gen.lampLight.color.setHex(0xfff0cc);
+          gen.lampLight.intensity = 4.2;
+          for (const b of gen.bulbMeshes) {
+            const mat = b.material as THREE.MeshStandardMaterial;
+            mat.emissive.setHex(0xffdf9e);
+            mat.emissiveIntensity = 2.6;
+          }
+          done++;
+        } else if (done === 4) {
+          gen.state = 'incomplete';
+          gen.corruptTimer = 0;
+          if (gen.corruptCage) gen.corruptCage.visible = false;
+          gen.progress = 0.6;
+          done++;
+        }
+      }
+      this.gensCompleted = 4;
+    }
+  }
+
+  private recordTutorialProgress(stepId: string, delta: number): void {
+    if (!this.settings.tutorialDrillId || this.tutorialCompleted || this.trialFinished) return;
+    const step = this.tutorialSteps.find((s) => s.id === stepId);
+    if (!step || step.done) return;
+    step.current = Math.min(step.target, step.current + delta);
+    if (step.current >= step.target) {
+      step.done = true;
+      this.audio.playSelfUnhookSuccess();
+      this.onToast(`✅ ผ่านภารกิจฝึกสอน: ${step.labelTh}`, 2.6);
+      if (this.tutorialSteps.every((s) => s.done)) {
+        this.completeTutorialDrill();
+      }
+    }
+  }
+
+  private completeTutorialDrill(): void {
+    const drillId = this.settings.tutorialDrillId;
+    if (!drillId || this.tutorialCompleted) return;
+    this.tutorialCompleted = true;
+    this.trialFinished = true;
+    const def = TUTORIAL_DRILL_BY_ID[drillId];
+    const grant = this.progression.grantTutorialReward(drillId, def.bpReward);
+    this.audio.playGeneratorComplete();
+
+    const escapedCount = this.survivors.filter((s) => s.health === 'escaped').length;
+    const sacrificedCount = this.survivors.filter((s) => s.health === 'sacrificed').length;
+    this.summary = {
+      finished: true,
+      playerRole: this.settings.playerRole,
+      killerId: this.killer.killerId,
+      outcomeTitleTh: `🎓 ผ่านด่านฝึกสอน! (${def.levelLabelTh})`,
+      outcomeSubtitleTh: `${def.titleTh} • รับรางวัล +${grant.bpGranted.toLocaleString()} BP${grant.firstClear ? ' (+100 Shards ครั้งแรก!)' : ''}`,
+      isVictory: true,
+      escapedCount,
+      sacrificedCount,
+      hatchEscaped: this.hatchEscaped,
+      egcTriggered: this.egcActive,
+      egcKills: this.egcKills,
+      gensCompleted: this.gensCompleted,
+      totalHooks: this.totalHooks,
+      palletStuns: this.palletStuns,
+      durationSeconds: Math.round(this.trialElapsed),
+      survivors: this.survivors.map((s) => ({
+        name: s.name,
+        isPlayer: !s.isBot,
+        health: s.health,
+        hookStages: s.hookStages,
+      })),
+      tutorialCompleted: {
+        titleTh: def.titleTh,
+        bpGranted: grant.bpGranted,
+        firstClear: grant.firstClear,
+      },
+    };
+  }
+
+  private resetWorldInteractables(): void {
+    for (const g of this.map.generators) {
+      g.state = 'incomplete';
+      g.progress = 0;
+      g.regressing = false;
+      g.activeRepairers = 0;
+      g.corruptTimer = 0;
+      if (g.corruptCage) g.corruptCage.visible = false;
+      g.lampLight.color.setHex(0xff7733);
+      g.lampLight.intensity = 1.6;
+      for (const b of g.bulbMeshes) {
+        const m = b.material as THREE.MeshStandardMaterial;
+        m.emissive.setHex(0xff5a1f);
+        m.emissiveIntensity = 0.85;
+      }
+    }
+
+    for (const h of this.map.hooks) {
+      h.state = 'ready';
+      h.occupantId = null;
+      h.sabotageTimer = 0;
+      h.sabotageProgress = 0;
+      h.mesh.rotation.z = 0;
+      h.lanternLight.intensity = 1.45;
+    }
+
+    for (const c of this.map.chests) {
+      c.state = 'closed';
+      c.searchProgress = 0;
+      c.lidMesh.rotation.x = 0;
+      c.lidMesh.position.set(0, 0.6, 0);
+    }
+
+    for (const p of this.map.pallets) {
+      p.state = 'up';
+      p.plankGroup.visible = true;
+      p.plankGroup.rotation.z = -0.14;
+      if (p.colliderId) {
+        this.collision.setBoxEnabled(p.colliderId, false);
+      }
+    }
+
+    for (const w of this.map.windows) {
+      w.state = 'open';
+      w.blockedTimer = 0;
+    }
+
+    for (const gate of this.map.exitGates) {
+      gate.state = 'unpowered';
+      gate.progress = 0;
+      gate.doorMesh.position.y = 2.1;
+      gate.gateLight.color.setHex(0xd93626);
+      gate.gateLight.intensity = 1.4;
+      if (gate.doorColliderId) {
+        this.collision.setBoxEnabled(gate.doorColliderId, true);
+      }
+      for (const b of gate.statusBulbs) {
+        (b.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.3;
+      }
+    }
+
+    for (const l of this.map.lockers) {
+      l.state = 'empty';
+      l.occupantId = null;
+      l.leftDoor.rotation.y = 0;
+      l.rightDoor.rotation.y = 0;
+      l.doorAnimTimer = 0;
+    }
+
+    // Reset all Hatch spawn spots to hidden until only 1 Survivor remains!
+    this.activeHatch = null;
+    this.hatchEscaped = false;
+    this.egcActive = false;
+    this.egcRemaining = GAME_CONFIG.ENDGAME_COLLAPSE_SECONDS;
+    this.egcSlowed = false;
+    this.egcKills = 0;
+    this.vfx.setEndgameCollapseIntensity(0);
+    for (const h of this.map.hatchSpots) {
+      h.state = 'hidden';
+      h.mesh.visible = false;
+      if (h.lidMesh) h.lidMesh.rotation.x = 0;
+      if (h.hatchLight) h.hatchLight.intensity = 0;
+      if (h.mistColumn) h.mistColumn.visible = false;
+    }
+  }
+
+  private spawnAllActors(
+    customSurvivorTemplate: LoadedCharacterAsset | null,
+    customKillerTemplate: LoadedCharacterAsset | null,
+  ): void {
+    const playerIsSurvivor = this.settings.playerRole === 'survivor';
+
+    for (let i = 0; i < 4; i++) {
+      const def = SURVIVOR_ROSTER[i];
+      const isBot = !(playerIsSurvivor && i === 0);
+      const label = isBot ? `${def.name} (บอท)` : `${def.name} (คุณ)`;
+      const rawSpawn = this.map.survivorSpawns[i % this.map.survivorSpawns.length];
+      const spawn = this.nav.snapToWalkable(rawSpawn.x, rawSpawn.z, true);
+      const customClone = customSurvivorTemplate
+        ? this.assetManager.cloneAssetInstance(customSurvivorTemplate)
+        : null;
+
+      const jacketColor = isBot ? def.color : this.progression.getEquippedOutfitColor();
+      const actor = new CharacterActor(
+        this.scene,
+        `surv_${i + 1}`,
+        label,
+        'survivor',
+        isBot,
+        spawn,
+        jacketColor,
+        customClone,
+      );
+      this.survivors.push(actor);
+
+      if (isBot) {
+        this.survivorBots.set(actor.id, new SurvivorBotAI());
+        // Give bots realistic varied loadout items & perks
+        const botItems: SurvivorItemId[] = ['medkit', 'toolbox', 'none', 'medkit'];
+        actor.equipItem(botItems[i % botItems.length]);
+        const botPerks: SurvivorPerkId[] =
+          this.settings.difficulty === 'hard'
+            ? ['sprint_burst', 'kindred', 'lithe', 'bond']
+            : this.settings.difficulty === 'normal'
+              ? ['kindred', 'lithe']
+              : ['bond'];
+        actor.setPerks(botPerks);
+      } else {
+        this.localActor = actor;
+        const desiredItem = this.settings.loadout.survivorItem;
+        const hasStock = desiredItem === 'none' || Boolean(this.settings.tutorialDrillId) || this.progression.getItemStock(desiredItem) > 0;
+        const equipped = hasStock ? desiredItem : 'none';
+        this.localBroughtItem = this.settings.tutorialDrillId ? 'none' : equipped;
+        actor.equipItem(equipped);
+        actor.setPerks(this.settings.loadout.survivorPerks);
+      }
+    }
+
+    const killerIsBot = playerIsSurvivor;
+    const killerCustom = customKillerTemplate
+      ? this.assetManager.cloneAssetInstance(customKillerTemplate)
+      : null;
+    const killerDef = KILLER_BY_ID[this.settings.killerId];
+
+    this.killer = new CharacterActor(
+      this.scene,
+      'killer_1',
+      killerIsBot ? `${killerDef.nameEn} (บอท)` : `${killerDef.nameEn} (คุณ)`,
+      'killer',
+      killerIsBot,
+      this.nav.snapToWalkable(this.map.killerSpawn.x, this.map.killerSpawn.z, true),
+      0x2a231e,
+      killerCustom,
+      this.settings.killerId,
+    );
+
+    if (this.settings.killerId === 'trapper') {
+      this.spawnTrapperBearTraps();
+    } else if (this.settings.killerId === 'huntress') {
+      this.killer.hatchets = 5;
+      this.killer.hatchetMax = 5;
+    }
+
+    if (!killerIsBot) {
+      this.localActor = this.killer;
+      this.killer.pitch = -0.04;
+      this.killer.setPerks(this.settings.loadout.killerPerks);
+    } else {
+      const botKillerPerks: KillerPerkId[] =
+        this.settings.difficulty === 'hard'
+          ? ['corrupt_intervention', 'barbecue_and_chilli', 'sloppy_butcher', 'jolt']
+          : this.settings.difficulty === 'normal'
+            ? ['sloppy_butcher', 'bitter_murmur']
+            : ['bitter_murmur'];
+      this.killer.setPerks(botKillerPerks);
+    }
+
+    // Apply Killer Perk: Corrupt Intervention (Tier I: 60s / II: 70s / III: 80s!)
+    if (this.killer.hasPerk('corrupt_intervention')) {
+      const corruptSec = this.getPerkTier('corrupt_intervention') === 3 ? 80 : this.getPerkTier('corrupt_intervention') === 2 ? 70 : 60;
+      const farthest3 = [...this.map.generators]
+        .sort(
+          (a, b) =>
+            Math.hypot(b.position.x - this.killer.position.x, b.position.z - this.killer.position.z) -
+            Math.hypot(a.position.x - this.killer.position.x, a.position.z - this.killer.position.z),
+        )
+        .slice(0, 3);
+      for (const g of farthest3) {
+        g.state = 'blocked';
+        g.corruptTimer = corruptSec;
+        if (g.corruptCage) g.corruptCage.visible = true;
+      }
+      this.corruptRemaining = corruptSec;
+      this.onToast(`🕸️ Corrupt Intervention ทำงาน! The Entity ล็อก 3 Generator ที่อยู่ไกลที่สุดนาน ${corruptSec} วินาที`, 3.8);
+    }
+  }
+
+  private spawnTrapperBearTraps(): void {
+    this.killer.trapsCarried = 2;
+    const mapTrapSpots: Array<[number, number]> = [
+      [-10, -8],
+      [12, -14],
+      [-18, 12],
+      [15, 16],
+    ];
+    for (let i = 0; i < 6; i++) {
+      const built = createBearTrapModel();
+      const carried = i < 2;
+      const pos = carried
+        ? new THREE.Vector3(0, -10, 0)
+        : this.nav.snapToWalkable(mapTrapSpots[i - 2][0], mapTrapSpots[i - 2][1], true);
+      built.group.position.copy(pos);
+      built.group.visible = !carried;
+      this.scene.add(built.group);
+
+      this.bearTraps.push({
+        id: `trap_${i + 1}`,
+        position: pos.clone(),
+        state: carried ? 'carried' : 'disarmed',
+        trappedSurvivorId: null,
+        disarmProgress: 0,
+        escapeProgress: 0,
+        mesh: built.group,
+        leftJaw: built.leftJaw,
+        rightJaw: built.rightJaw,
+        auraMesh: built.auraMesh,
+      });
+    }
+  }
+
+  setAuraDebug(enabled: boolean): void {
+    this.auraDebugOverride = enabled;
+  }
+
+  setParticleDensity(density: ParticleDensity): void {
+    this.vfx.setParticleDensity(density);
+  }
+
+  handleSpacePress(): void {
+    if (this.trialFinished) return;
+
+    // 0. Anti-Face-Camp Guaranteed Self-Unhook!
+    if (
+      this.localActor.role === 'survivor' &&
+      this.localActor.health === 'hooked' &&
+      this.localActor.sacrificeTimer <= 0 &&
+      this.localActor.antiCampProgress >= 1
+    ) {
+      this.performSelfUnhook(this.localActor, false);
+      return;
+    }
+
+    // 1. If Skill Check is active, Space ALWAYS triggers Skill Check!
+    if (this.skillCheck.triggerSpace()) {
+      return;
+    }
+
+    // 2. Survivor Hatch Jump (works even while Dying/crawling!) or Vault / Pallet Drop / Locker
+    if (this.localActor.role === 'survivor' && this.localActor.isPlayableOnMap()) {
+      if (this.trySurvivorHatchEscape(this.localActor)) return;
+      this.trySurvivorSecondaryAction(this.localActor);
+    } else if (this.localActor.role === 'killer') {
+      this.tryKillerContextAction(this.localActor);
+    }
+  }
+
+  handleKeyEPress(): void {
+    if (this.trialFinished) return;
+    if (
+      this.localActor.role === 'survivor' &&
+      this.localActor.health === 'hooked' &&
+      this.localActor.sacrificeTimer <= 0 &&
+      this.localActor.antiCampProgress >= 1
+    ) {
+      this.performSelfUnhook(this.localActor, false);
+      return;
+    }
+    if (this.localActor.role === 'survivor' && this.localActor.isPlayableOnMap()) {
+      this.trySurvivorHatchEscape(this.localActor);
+      return;
+    }
+    if (this.localActor.role === 'killer') {
+      this.tryKillerContextAction(this.localActor);
+    }
+  }
+
+  /**
+   * Active Perk Key [Q / R]: Dead Hard (Endurance burst while Injured & sprinting!)
+   */
+  handleAbilityPress(): void {
+    if (this.trialFinished) return;
+    const actor = this.localActor;
+    if (actor.role !== 'survivor' || !actor.isPlayableOnMap()) return;
+    if (!actor.hasPerk('dead_hard')) return;
+    if (actor.health !== 'injured' || actor.stance !== 'sprint' || actor.exhaustedTimer > 0 || actor.isBusy()) {
+      if (actor.exhaustedTimer > 0) {
+        this.onToast(`⏳ Dead Hard ยังติดสถานะ Exhausted (${Math.ceil(actor.exhaustedTimer)} วิ)`, 1.6);
+      } else if (actor.health !== 'injured') {
+        this.onToast('🛡️ Dead Hard ใช้ได้เฉพาะขณะบาดเจ็บ (Injured) และกำลังวิ่งเท่านั้น', 1.8);
+      }
+      return;
+    }
+
+    actor.enduranceTimer = 0.55;
+    actor.exhaustedTimer = this.getExhaustedDuration('dead_hard');
+    this.audio.playDeadHardShield();
+    this.recordTutorialProgress('use_item_or_perk', 1);
+    this.onToast('🛡️ DEAD HARD! สถานะ Endurance 0.55 วิ — รับการฟันแทนการล้ม!', 1.8);
+  }
+
+  handleRoleCycleSpectate(): void {
+    if (this.localActor.role === 'survivor' && !this.localActor.isPlayableOnMap()) {
+      this.spectateIndex = (this.spectateIndex + 1) % this.survivors.length;
+    }
+  }
+
+  private handleLocalSkillCheckOutcome(
+    kind: 'generator' | 'heal' | 'struggle',
+    outcome: 'great' | 'good' | 'miss',
+  ): void {
+    this.audio.playSkillCheckResult(outcome);
+
+    const genId = this.localRepairingGenId ?? this.prevLocalRepairingGenId;
+    const healId = this.localHealingTargetId ?? this.prevLocalHealingTargetId;
+
+    if (kind === 'generator' && genId) {
+      const gen = this.map.generators.find((g) => g.id === genId);
+      if (!gen || gen.state !== 'incomplete') return;
+      if (outcome === 'great') {
+        gen.progress = Math.min(1, gen.progress + 0.05);
+        this.awardBP('objectives', 300, 'Great Skill Check');
+        this.recordTutorialProgress('skill_check', 1);
+        this.onToast('⚡ Great Skill Check! (+5% ความคืบหน้า)', 1.5);
+      } else if (outcome === 'good') {
+        this.awardBP('objectives', 50, 'Good Skill Check');
+        this.recordTutorialProgress('skill_check', 1);
+      } else if (outcome === 'miss') {
+        gen.progress = Math.max(0, gen.progress - 0.08);
+        this.vfx.spawnGeneratorSparks(gen.position.x, 1.32, gen.position.z, 22, true);
+        this.emitLoudNoise(gen.position.x, 1.5, gen.position.z, 'พลาด Skill Check!');
+        this.onToast('💥 พลาด Skill Check! Generator ระเบิดและแจ้งเตือนตำแหน่งให้ Killer', 2.4);
+      }
+    } else if (kind === 'heal' && healId) {
+      const ally = this.survivors.find((s) => s.id === healId);
+      if (!ally) return;
+      if (ally.health === 'dying') {
+        if (outcome === 'great') {
+          ally.recoverProgress = Math.min(1, ally.recoverProgress + 0.08);
+          this.awardBP('altruism', 250, 'Great Heal Skill Check');
+          this.recordTutorialProgress('skill_check', 1);
+        } else if (outcome === 'good') {
+          this.awardBP('altruism', 50, 'Good Heal Skill Check');
+          this.recordTutorialProgress('skill_check', 1);
+        } else if (outcome === 'miss') {
+          ally.recoverProgress = Math.max(0, ally.recoverProgress - 0.1);
+          this.emitLoudNoise(ally.position.x, 1.2, ally.position.z, 'พลาด Skill Check รักษา!');
+        }
+      } else {
+        if (outcome === 'great') {
+          ally.healProgress = Math.min(1, ally.healProgress + 0.06);
+          this.awardBP('altruism', 250, 'Great Heal Skill Check');
+          this.recordTutorialProgress('skill_check', 1);
+        } else if (outcome === 'good') {
+          this.awardBP('altruism', 50, 'Good Heal Skill Check');
+          this.recordTutorialProgress('skill_check', 1);
+        } else if (outcome === 'miss') {
+          ally.healProgress = Math.max(0, ally.healProgress - 0.1);
+          this.emitLoudNoise(ally.position.x, 1.2, ally.position.z, 'พลาด Skill Check รักษา!');
+        }
+      }
+    } else if (kind === 'struggle' && this.localActor.health === 'hooked' && this.localActor.sacrificeTimer <= 0) {
+      if (outcome === 'good' || outcome === 'great') {
+        this.localActor.entityPushbackImpulse = 1.0;
+        this.awardBP('survival', outcome === 'great' ? 150 : 100, 'Struggle ดันกรงเล็บ The Entity');
+      } else if (outcome === 'miss') {
+        this.localActor.entityStabImpulse = 1.0;
+        this.localActor.triggerHitFlinch();
+        this.localActor.hookStageTimer = Math.max(0, this.localActor.hookStageTimer - 8);
+        const pos = { x: this.localActor.position.x, y: 2.2, z: this.localActor.position.z };
+        this.audio.playEntityClawStab(pos);
+        this.audio.playSurvivorScream(0.85, pos, false);
+        this.vfx.spawnBloodSpray(pos.x, 2.1, pos.z, 12);
+        this.onToast('🕷️ พลาด Struggle! กรงเล็บของ The Entity แทงลงมา (-8 วินาที)', 1.9);
+      }
+    }
+  }
+
+  private emitLoudNoise(x: number, y: number, z: number, reason: string, notifyAll = false): void {
+    const visible = notifyAll || this.settings.playerRole === 'killer';
+    this.vfx.spawnLoudNoise(x, y, z, reason, visible);
+    if (visible) {
+      this.audio.playLoudNoisePing({ x, y, z });
+    }
+  }
+
+  update(dt: number, localCmd: PlayerCommand): TrialHudSnapshot {
+    this.animClock += dt;
+    if (!this.trialFinished) {
+      this.trialElapsed += dt;
+    }
+
+    // Reset per-frame transient flags
+    for (const g of this.map.generators) {
+      g.activeRepairers = 0;
+    }
+    for (const s of this.survivors) {
+      s.activityLabel = '';
+      s.beingHealedThisTick = false;
+    }
+    this.localActiveAction = null;
+    this.localPromptTitle = null;
+    this.localPromptSub = null;
+    this.prevLocalRepairingGenId = this.localRepairingGenId;
+    this.prevLocalHealingTargetId = this.localHealingTargetId;
+    this.localRepairingGenId = null;
+    this.localHealingTargetId = null;
+
+    // Age out floating Bloodpoints score events
+    for (let i = this.scoreFeed.length - 1; i >= 0; i--) {
+      this.scoreFeed[i].age += dt;
+      if (this.scoreFeed[i].age >= 3.2) {
+        this.scoreFeed.splice(i, 1);
+      }
+    }
+
+    // 1. Update look for Local Player
+    if (!this.trialFinished) {
+      this.localActor.yaw -= localCmd.lookDeltaX;
+      this.localActor.pitch -= localCmd.lookDeltaY;
+      const minP = this.localActor.role === 'killer' ? -1.15 : -1.1;
+      const maxP = this.localActor.role === 'killer' ? 1.15 : 0.45;
+      this.localActor.pitch = Math.max(minP, Math.min(maxP, this.localActor.pitch));
+    }
+
+    // 2. Determine single coordinated AI Rescuer so bots don't all stop repairing Generators at once
+    const assignedRescuerId = this.pickDesignatedBotRescuer();
+    const botCtx: BotWorldContext = {
+      map: this.map,
+      collision: this.collision,
+      nav: this.nav,
+      survivors: this.survivors,
+      killer: this.killer,
+      gensCompleted: this.gensCompleted,
+      gatesPowered: this.gatesPowered,
+      openHatch: this.activeHatch && this.activeHatch.state === 'open' ? this.activeHatch : null,
+      egcActive: this.egcActive,
+      trackingHints: this.vfx.getRecentTrackingHints(8.5),
+      difficulty: this.settings.difficulty,
+      assignedRescuerId,
+      bearTraps: this.bearTraps,
+    };
+
+    // 3. Step all 4 Survivors (Local or Bot)
+    for (const surv of this.survivors) {
+      this.updateActorTimers(dt, surv);
+      if (!surv.isPlayableOnMap()) continue;
+
+      if (surv.isBot) {
+        const brain = this.survivorBots.get(surv.id)!;
+        const intent = brain.update(dt, surv, botCtx, (genId, gx, gz) => {
+          const gen = this.map.generators.find((g) => g.id === genId);
+          if (gen && gen.state === 'incomplete') {
+            gen.progress = Math.max(0, gen.progress - 0.07);
+          }
+          const d = Math.hypot(this.localActor.position.x - gx, this.localActor.position.z - gz);
+          this.vfx.spawnGeneratorSparks(gx, 1.32, gz, 18, true);
+          this.audio.playExplosion(Math.max(0.15, 1 - d / 42), { x: gx, y: 1.4, z: gz });
+          this.emitLoudNoise(gx, 1.5, gz, 'บอทพลาด Skill Check!', false);
+        });
+        this.applySurvivorIntent(dt, surv, intent, false);
+      } else {
+        const intent = this.convertLocalCommandToIntent(localCmd, surv);
+        this.applySurvivorIntent(dt, surv, intent, true);
+      }
+    }
+
+    // 3.5. Sloppy Butcher Hemorrhage: ONLY regress heal progress when NOT actively being healed!
+    for (const surv of this.survivors) {
+      if (surv.mangledTimer > 0 && !surv.beingHealedThisTick) {
+        if (surv.healProgress > 0) {
+          surv.healProgress = Math.max(0, surv.healProgress - dt * 0.025);
+        }
+        if (surv.selfHealProgress > 0) {
+          surv.selfHealProgress = Math.max(0, surv.selfHealProgress - dt * 0.025);
+        }
+      }
+    }
+
+    // 4. Step Killer (Local or Bot)
+    this.updateActorTimers(dt, this.killer);
+    if (this.killer.isBot) {
+      const intent = this.killerBot.update(dt, this.killer, botCtx);
+      this.applyKillerIntent(dt, this.killer, intent, false);
+    } else {
+      const intent = this.convertLocalCommandToIntent(localCmd, this.killer);
+      this.applyKillerIntent(dt, this.killer, intent, true);
+    }
+
+    // 4.5. Soft Survivor-to-Survivor separation so bots never stack inside each other
+    this.resolveSoftSurvivorSeparation(dt);
+
+    // 5. Update World Systems (Generators regression, Hooks stages, Windows blockers, Gates, Chase & Bloodlust)
+    this.updateWorldSystems(dt);
+    this.updateChaseAndBloodlust(dt);
+    this.updateSkillChecks(dt);
+    this.updateAuras();
+    this.checkMatchEnd();
+
+    // 6. Update Visuals & Camera
+    const isLocalKillerFPS = this.localActor.role === 'killer';
+    for (const s of this.survivors) {
+      s.updateVisuals(dt, false, s.id === this.localActor.id);
+    }
+    this.killer.updateVisuals(dt, isLocalKillerFPS, isLocalKillerFPS);
+    this.updateCamera(dt);
+    this.vfx.update(dt, this.camera);
+
+    // 7. Sync 3D Audio Listener & Compute Terror Radius, 3D Generator/Hatch/Lullaby Audio!
+    this.camera.getWorldDirection(this.camForward);
+    this.camUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+    this.audio.updateListener(this.camera.position, this.camForward, this.camUp);
+
+    const focusSurv = this.getFocusSurvivor();
+    const terrorIntensity = this.computeTerrorIntensity(focusSurv);
+    const nearestGen = this.getNearestGeneratorAudioInfo(focusSurv ? focusSurv.position : this.localActor.position);
+    const openHatchDist =
+      this.activeHatch && this.activeHatch.state === 'open'
+        ? Math.hypot(
+            (focusSurv ? focusSurv.position.x : this.localActor.position.x) - this.activeHatch.position.x,
+            (focusSurv ? focusSurv.position.z : this.localActor.position.z) - this.activeHatch.position.z,
+          )
+        : 999;
+    const egcUrgency = this.egcActive
+      ? Math.max(0, Math.min(1, 1 - this.egcRemaining / GAME_CONFIG.ENDGAME_COLLAPSE_SECONDS))
+      : 0;
+    const localInChase =
+      this.localActor.role === 'killer'
+        ? this.killer.inChase
+        : Boolean(focusSurv && focusSurv.inChase);
+    const huntressLullabyDist =
+      this.killer.killerId === 'huntress' && focusSurv
+        ? Math.hypot(
+            focusSurv.position.x - this.killer.position.x,
+            focusSurv.position.z - this.killer.position.z,
+          )
+        : 999;
+
+    this.audio.update(dt, {
+      nearestGenDistance: nearestGen.distance,
+      nearestGenProgress: nearestGen.progress,
+      nearestGenPos: nearestGen.pos,
+      nearestGenRegressing: nearestGen.regressing,
+      terrorIntensity,
+      inChase: localInChase,
+      openHatchDistance: openHatchDist,
+      openHatchPos:
+        this.activeHatch && this.activeHatch.state === 'open'
+          ? { x: this.activeHatch.position.x, y: 0.4, z: this.activeHatch.position.z }
+          : null,
+      egcUrgency,
+      huntressLullabyDist,
+      huntressPos:
+        this.killer.killerId === 'huntress'
+          ? { x: this.killer.position.x, y: 1.75, z: this.killer.position.z }
+          : null,
+    });
+
+    // 8. Build prompt for local player if not busy
+    if (!this.trialFinished) {
+      this.computeLocalPrompt();
+    }
+
+    return this.buildHudSnapshot(terrorIntensity, huntressLullabyDist, focusSurv);
+  }
+
+  private convertLocalCommandToIntent(cmd: PlayerCommand, actor: CharacterActor): BotIntent {
+    const sinY = Math.sin(actor.yaw);
+    const cosY = Math.cos(actor.yaw);
+    const forwardX = -sinY;
+    const forwardZ = -cosY;
+    const rightX = cosY;
+    const rightZ = -sinY;
+
+    let mx = forwardX * cmd.moveForward + rightX * cmd.moveRight;
+    let mz = forwardZ * cmd.moveForward + rightZ * cmd.moveRight;
+    const mag = Math.hypot(mx, mz);
+    if (mag > 0.01) {
+      mx /= mag;
+      mz /= mag;
+    }
+
+    return {
+      moveX: mx,
+      moveZ: mz,
+      sprint: cmd.sprint,
+      crouch: cmd.crouch,
+      interact: cmd.interact,
+      secondary: cmd.secondaryAction,
+      useItem: cmd.useItem,
+      attack: cmd.attack,
+    };
+  }
+
+  private updateActorTimers(dt: number, actor: CharacterActor): void {
+    if (actor.hitSpeedBoostTimer > 0) actor.hitSpeedBoostTimer = Math.max(0, actor.hitSpeedBoostTimer - dt);
+    if (actor.sprintBoostTimer > 0 && !actor.vaultMotion) actor.sprintBoostTimer = Math.max(0, actor.sprintBoostTimer - dt);
+    if (actor.enduranceTimer > 0) actor.enduranceTimer = Math.max(0, actor.enduranceTimer - dt);
+    if (actor.mangledTimer > 0) actor.mangledTimer = Math.max(0, actor.mangledTimer - dt);
+    if (actor.blindTimer > 0) actor.blindTimer = Math.max(0, actor.blindTimer - dt);
+    if (actor.blindProgress > 0 && actor.blindTimer <= 0) {
+      actor.blindProgress = Math.max(0, actor.blindProgress - dt * 0.65);
+    }
+    // Exhausted ONLY recovers while NOT sprinting (authentic DBD rule!)
+    if (actor.exhaustedTimer > 0 && actor.stance !== 'sprint') {
+      actor.exhaustedTimer = Math.max(0, actor.exhaustedTimer - dt);
+    }
+
+    if (actor.attackCooldownTimer > 0) actor.attackCooldownTimer = Math.max(0, actor.attackCooldownTimer - dt);
+    if (actor.stunTimer > 0) actor.stunTimer = Math.max(0, actor.stunTimer - dt);
+    if (actor.uncloakBoostTimer > 0) actor.uncloakBoostTimer = Math.max(0, actor.uncloakBoostTimer - dt);
+    if (actor.hatchetCooldown > 0) actor.hatchetCooldown = Math.max(0, actor.hatchetCooldown - dt);
+    if (actor.chainsawBumpTimer > 0) actor.chainsawBumpTimer = Math.max(0, actor.chainsawBumpTimer - dt);
+    if (actor.overdriveTimer > 0) {
+      actor.overdriveTimer = Math.max(0, actor.overdriveTimer - dt);
+      if (actor.overdriveTimer <= 0) {
+        actor.overdriveCharge = 0;
+        if (actor.id === this.localActor.id) {
+          this.onToast('⛓️ สถานะ Overdrive สิ้นสุดลงแล้ว', 1.8);
+        }
+      }
+    } else if (actor.overdriveCharge > 0 && !actor.chainsawSprinting) {
+      actor.overdriveCharge = Math.max(0, actor.overdriveCharge - dt * 0.03);
+    }
+    actor.flashlightActive = false;
+    actor.mapChanneling = false;
+    actor.keyChanneling = false;
+
+    // Handle active Vault interpolation across Window or dropped Pallet
+    if (actor.vaultMotion) {
+      actor.vaultMotion.elapsed += dt;
+      const t = Math.min(1, actor.vaultMotion.elapsed / actor.vaultMotion.duration);
+      actor.position.lerpVectors(actor.vaultMotion.startPos, actor.vaultMotion.endPos, t);
+      actor.position.y = Math.sin(t * Math.PI) * 0.45;
+      actor.setAnimState('vault');
+      if (t >= 1) {
+        actor.position.y = 0;
+        actor.vaultMotion = null;
+        this.collision.resolveMovement(
+          actor.position,
+          actor.role === 'killer' ? GAME_CONFIG.KILLER_RADIUS : GAME_CONFIG.SURVIVOR_RADIUS,
+          actor.role === 'killer' ? GAME_CONFIG.KILLER_HEIGHT : GAME_CONFIG.SURVIVOR_HEIGHT,
+        );
+      }
+      return;
+    }
+
+    // Handle locked actions (Kick Gen, Break Pallet, Pickup, Hook, Unhook)
+    if (actor.actionLockTimer > 0) {
+      actor.actionLockTimer -= dt;
+      if (actor.actionLockTimer <= 0) {
+        this.completeLockedAction(actor);
+      }
+    }
+
+    // Handle Killer Lunge forward burst + mid-swing hit detection
+    if (actor.role === 'killer' && actor.attackLungeTimer > 0) {
+      actor.attackLungeTimer -= dt;
+      const dx = Math.sin(actor.facingYaw);
+      const dz = Math.cos(actor.facingYaw);
+      actor.position.x += dx * GAME_CONFIG.KILLER_LUNGE_SPEED * dt;
+      actor.position.z += dz * GAME_CONFIG.KILLER_LUNGE_SPEED * dt;
+      this.collision.resolveMovement(actor.position, GAME_CONFIG.KILLER_RADIUS, GAME_CONFIG.KILLER_HEIGHT);
+
+      if (this.tryResolveKillerMeleeHit(actor)) {
+        actor.attackLungeTimer = 0;
+        actor.attackHitLanded = true;
+        actor.attackCooldownTimer = GAME_CONFIG.ATTACK_HIT_COOLDOWN;
+      } else if (actor.attackLungeTimer <= 0) {
+        actor.attackHitLanded = false;
+        actor.attackCooldownTimer = GAME_CONFIG.ATTACK_MISS_COOLDOWN;
+      }
+    }
+  }
+
+  private completeLockedAction(actor: CharacterActor): void {
+    const kind = actor.actionLockKind;
+    const targetId = actor.actionLockTargetId;
+    actor.actionLockKind = 'none';
+    actor.actionLockTargetId = null;
+
+    if (kind === 'break_pallet' && targetId) {
+      const pal = this.map.pallets.find((p) => p.id === targetId);
+      if (pal && pal.state === 'dropped') {
+        pal.state = 'broken';
+        pal.plankGroup.visible = false;
+        if (pal.colliderId) this.collision.setBoxEnabled(pal.colliderId, false);
+        this.vfx.spawnWoodSplinters(pal.position.x, 0.72, pal.position.z, 16);
+        this.audio.playPalletSlam(false, { x: pal.position.x, y: 0.7, z: pal.position.z });
+        this.killer.bloodlustTier = 0;
+        this.killer.chaseDuration = 0;
+        if (actor.id === this.localActor.id) {
+          this.awardBP('brutality', 150, 'พัง Pallet');
+          this.recordTutorialProgress('pressure_object', 1);
+        }
+      }
+    } else if (kind === 'kick_gen' && targetId) {
+      const gen = this.map.generators.find((g) => g.id === targetId);
+      if (gen && gen.state === 'incomplete') {
+        gen.progress = Math.max(0, gen.progress - GAME_CONFIG.GENERATOR_KICK_INSTANT_REGRESS);
+        gen.regressing = true;
+        this.vfx.spawnGeneratorSparks(gen.position.x, 1.32, gen.position.z, 18, true);
+        this.audio.playExplosion(0.55, { x: gen.position.x, y: 1.3, z: gen.position.z });
+        if (actor.id === this.localActor.id) {
+          this.awardBP('brutality', 150, 'เตะทำลาย Generator');
+          this.recordTutorialProgress('pressure_object', 1);
+        }
+      }
+    } else if (kind === 'pickup' && targetId) {
+      const surv = this.survivors.find((s) => s.id === targetId);
+      if (surv && surv.health === 'dying' && !surv.carriedByKiller) {
+        surv.carriedByKiller = true;
+        surv.wiggleProgress = 0;
+        actor.carryingSurvivorId = surv.id;
+        if (surv.id === this.localActor.id) {
+          this.onToast('ถูก Killer อุ้มแล้ว! กด [E / คลิกซ้าย] ค้างไว้เพื่อดิ้น (Wiggle)', 3.0);
+        }
+      }
+    } else if (kind === 'hook' && targetId) {
+      const hook = this.map.hooks.find((h) => h.id === targetId);
+      const surv = this.survivors.find((s) => s.id === actor.carryingSurvivorId);
+      if (hook && hook.state === 'ready' && surv) {
+        this.placeSurvivorOnHook(surv, hook);
+        actor.carryingSurvivorId = null;
+      }
+    } else if (kind === 'unhook' && targetId) {
+      if (actor.health !== 'healthy' && actor.health !== 'injured') return;
+      const surv = this.survivors.find((s) => s.id === targetId);
+      if (surv && surv.health === 'hooked' && surv.sacrificeTimer <= 0) {
+        const hook = this.map.hooks.find((h) => h.id === surv.hookedOnId);
+        if (hook) {
+          hook.state = 'ready';
+          hook.occupantId = null;
+        }
+        surv.health = 'injured';
+        surv.hookedOnId = null;
+        surv.hookAttemptProgress = 0;
+        surv.antiCampProgress = 0;
+        // Basekit Unhook Endurance (anti-tunnel grace!) + brief speed burst
+        surv.enduranceTimer = GAME_CONFIG.UNHOOK_ENDURANCE_DURATION;
+        surv.hitSpeedBoostTimer = 1.1;
+        surv.position.set(actor.position.x, 0, actor.position.z);
+        this.collision.resolveMovement(surv.position, GAME_CONFIG.SURVIVOR_RADIUS, GAME_CONFIG.SURVIVOR_HEIGHT);
+        this.audio.playUnhookLift({ x: surv.position.x, y: 2.1, z: surv.position.z });
+        this.emitLoudNoise(surv.position.x, 2.0, surv.position.z, `${surv.name} ถูกช่วยลงจากตะขอ!`, true);
+        if (actor.id === this.localActor.id) {
+          this.awardBP('altruism', 1500, 'ช่วยเพื่อนลงจากตะขอ (Unhook)');
+          this.recordTutorialProgress('altruism', 1);
+        }
+        this.onToast(`🤝 ${actor.name} ช่วย ${surv.name} ลงจากตะขอแล้ว! (+Endurance 5 วิ)`, 2.6);
+      }
+    } else if (kind === 'reload_hatchets') {
+      actor.hatchets = actor.hatchetMax;
+      const isSelf = actor.id === this.localActor.id;
+      const dLoc = Math.hypot(actor.position.x - this.localActor.position.x, actor.position.z - this.localActor.position.z);
+      this.audio.playBearTrapSet(
+        isSelf ? 0.85 : Math.max(0.08, 1 - dLoc / 28),
+        isSelf ? null : { x: actor.position.x, y: 1.3, z: actor.position.z },
+      );
+      if (isSelf) {
+        this.onToast(`🪓 เติมขวานขว้าง (Hunting Hatchets) ครบ ${actor.hatchetMax}/${actor.hatchetMax} เล่มแล้ว!`, 2.2);
+      }
+    } else if (kind === 'pickup_trap' && targetId) {
+      const trap = this.bearTraps.find((t) => t.id === targetId);
+      if (trap && trap.state === 'disarmed' && actor.trapsCarried < 2) {
+        trap.state = 'carried';
+        trap.mesh.visible = false;
+        actor.trapsCarried += 1;
+        const isSelf = actor.id === this.localActor.id;
+        const dLoc = Math.hypot(actor.position.x - this.localActor.position.x, actor.position.z - this.localActor.position.z);
+        this.audio.playBearTrapSet(
+          isSelf ? 0.85 : Math.max(0.08, 1 - dLoc / 28),
+          isSelf ? null : { x: actor.position.x, y: 0.4, z: actor.position.z },
+        );
+        if (isSelf) {
+          this.onToast(`🪤 เก็บกับดักหมีแล้ว (${actor.trapsCarried}/2 ชิ้นในมือ)`, 1.8);
+        }
+      }
+    } else if (kind === 'grab_trapped' && targetId) {
+      const surv = this.survivors.find((s) => s.id === targetId);
+      if (surv && surv.trappedInId) {
+        const trap = this.bearTraps.find((t) => t.id === surv.trappedInId);
+        if (trap) {
+          trap.state = 'disarmed';
+          trap.trappedSurvivorId = null;
+          trap.escapeProgress = 0;
+        }
+        surv.trappedInId = null;
+        surv.health = 'dying';
+        surv.selfHealProgress = 0;
+        surv.healProgress = 0;
+        surv.carriedByKiller = true;
+        surv.wiggleProgress = 0;
+        actor.carryingSurvivorId = surv.id;
+        if (this.corruptRemaining > 0) this.unblockCorruptGenerators();
+        this.audio.playSurvivorScream(1, { x: surv.position.x, y: 1.4, z: surv.position.z }, false);
+        if (actor.id === this.localActor.id) {
+          this.awardBP('hunter', 600, 'ดึงเหยื่อจากกับดัก (Trap Grab)');
+        }
+        this.onToast(`🪤😱 The Trapper ยก ${surv.name} ออกจากกับดักหมีขึ้นบ่าทันที!`, 2.8);
+      }
+    }
+  }
+
+  private placeSurvivorOnHook(surv: CharacterActor, hook: HookEntity): void {
+    surv.carriedByKiller = false;
+    surv.wiggleProgress = 0;
+    surv.hookAttemptProgress = 0;
+    surv.antiCampProgress = 0;
+    surv.hookStages += 1;
+    this.totalHooks += 1;
+
+    // Align Survivor facing outward from the gallows post, right shoulder pierced onto the curved iron meat hook!
+    surv.position.set(hook.hookPoint.x, 0, hook.hookPoint.z);
+    surv.facingYaw = hook.rotationY;
+    surv.triggerHitFlinch();
+
+    const hookAudioPos = { x: hook.hookPoint.x, y: 2.25, z: hook.hookPoint.z };
+    this.audio.playHookImpale(hookAudioPos);
+    this.audio.playSurvivorScream(1, hookAudioPos, true);
+    this.vfx.spawnBloodSpray(hook.hookPoint.x, 2.2, hook.hookPoint.z, 20);
+    this.vfx.spawnBloodPool(hook.hookPoint.x, hook.hookPoint.z);
+    this.vfx.spawnHookBubble(hook.position.x, 2.4, hook.position.z);
+
+    // Killer Perk: Barbecue & Chilli — triggers on ALL hooks (including Stage 3 sacrifice hooks!)
+    if (this.killer.hasPerk('barbecue_and_chilli')) {
+      this.bbqRevealIds.clear();
+      for (const other of this.survivors) {
+        if (other.id === surv.id || !other.isPlayableOnMap() || other.insideLockerId) continue;
+        const d = Math.hypot(other.position.x - hook.position.x, other.position.z - hook.position.z);
+        if (d > 28) {
+          this.bbqRevealIds.add(other.id);
+        }
+      }
+      if (this.bbqRevealIds.size > 0) {
+        const bbqDur = this.getPerkTier('barbecue_and_chilli') === 3 ? 6.0 : this.getPerkTier('barbecue_and_chilli') === 2 ? 5.0 : 4.0;
+        this.bbqAuraTimer = bbqDur;
+        if (this.settings.playerRole === 'killer') {
+          this.onToast(`🌶️ Barbecue & Chilli ตรวจพบ Survivor ไกลกว่า 28m จำนวน ${this.bbqRevealIds.size} คน (${bbqDur} วิ)!`, 2.6);
+        }
+      }
+    }
+
+    if (surv.hookStages >= 3) {
+      this.beginEntitySacrificeAscension(surv, hook, true);
+      return;
+    }
+
+    surv.health = 'hooked';
+    surv.hookedOnId = hook.id;
+    surv.sacrificeTimer = 0;
+    surv.hookStageTimer = GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS;
+    hook.state = 'occupied';
+    hook.occupantId = surv.id;
+
+    if (surv.hookStages === 2) {
+      this.audio.playEntityStage2Summon(hookAudioPos);
+    }
+
+    this.awardBP('sacrifice', 500, 'แขวนเหยื่อบน Hook');
+    this.recordTutorialProgress('hook_survivor', 1);
+    this.emitLoudNoise(hook.position.x, 2.4, hook.position.z, `${surv.name} ถูกแขวนบนตะขอ (Stage ${surv.hookStages})!`, true);
+    this.onToast(
+      surv.hookStages === 2
+        ? `🕷️ ${surv.name} ถูกแขวนครั้งที่ 2 (Stage 2) — The Entity ปรากฏตัวเหนือตะขอ!`
+        : `🪝 ${surv.name} ถูกแขวนบนตะขอ (Stage 1/3)`,
+      3.0,
+    );
+  }
+
+  /**
+   * Triggers the authentic 4.2-second Dead by Daylight Stage 3 Entity Sacrifice Ascension cinematic:
+   * 6 articulated spider claws erupt -> impale chest -> hoist Survivor high into the stormy sky -> shatter Hook permanently!
+   */
+  private beginEntitySacrificeAscension(surv: CharacterActor, hook: HookEntity | undefined, fromThirdHook: boolean): void {
+    surv.health = 'hooked';
+    surv.hookStages = 3;
+    surv.hookStageTimer = 0;
+    surv.hookAttemptProgress = 0;
+    surv.antiCampProgress = 0;
+    surv.sacrificeTimer = 0.001;
+    if (hook) {
+      surv.hookedOnId = hook.id;
+      surv.position.set(hook.hookPoint.x, 0, hook.hookPoint.z);
+      surv.facingYaw = hook.rotationY;
+      hook.state = 'occupied';
+      hook.occupantId = surv.id;
+    }
+
+    const sx = hook?.hookPoint.x ?? surv.position.x;
+    const sz = hook?.hookPoint.z ?? surv.position.z;
+    const audioPos = { x: sx, y: 2.3, z: sz };
+    this.vfx.spawnEntitySacrificeBurst(sx, sz);
+    this.vfx.spawnBloodSpray(sx, 2.2, sz, 24);
+    this.audio.playEntitySacrificeRoar(audioPos);
+    if (!fromThirdHook) {
+      this.audio.playSurvivorScream(1, audioPos, true);
+    }
+    this.awardBP('sacrifice', 1000, 'สังเวยแด่ The Entity');
+    this.recordTutorialProgress('hook_survivor', 1);
+    this.emitLoudNoise(sx, 2.6, sz, `${surv.name} กำลังถูก The Entity สังเวย!`, true);
+    this.onToast(
+      fromThirdHook
+        ? `💀 ${surv.name} ครบ Hook Stage 3 — The Entity ดึงร่างขึ้นสู่ท้องฟ้า!`
+        : `💀 ${surv.name} หมดเวลาบนตะขอ — The Entity ดึงร่างสังเวยขึ้นสู่ท้องฟ้า!`,
+      3.6,
+    );
+  }
+
+  private applySurvivorIntent(
+    dt: number,
+    surv: CharacterActor,
+    intent: BotIntent,
+    isLocal: boolean,
+  ): void {
+    if (surv.isBusy()) {
+      if (surv.actionLockKind === 'unhook' && surv.actionLockTimer > 0) {
+        const target = this.survivors.find((s) => s.id === surv.actionLockTargetId);
+        surv.activityLabel = 'ช่วยเพื่อน';
+        surv.setAnimState('heal');
+        if (isLocal) {
+          this.localActiveAction = {
+            label: `กำลังช่วย ${target?.name ?? 'เพื่อน'} ลงจากตะขอ...`,
+            progress: Math.max(0, Math.min(1, 1 - surv.actionLockTimer / Math.max(0.1, surv.actionLockTotalDuration))),
+          };
+        }
+      }
+      return;
+    }
+
+    // 1. Hooked -> Stage 1 (4% Kobe Escape + Anti-Camp), Stage 2 (Entity Claws + Struggle), Stage 3 (Entity Ascension!)
+    if (surv.health === 'hooked') {
+      surv.velocity.set(0, 0, 0);
+      surv.speed = 0;
+      surv.setAnimState('hooked');
+
+      const hook = this.map.hooks.find((h) => h.id === surv.hookedOnId);
+
+      // Stage 3 Entity Ascension Cinematic (4.2s lift into the stormy sky -> shatter Hook permanently!)
+      if (surv.sacrificeTimer > 0) {
+        surv.activityLabel = 'กำลังถูกสังเวย';
+        surv.sacrificeTimer += dt;
+        const ascT = Math.max(0, (surv.sacrificeTimer - 0.95) / 3.25);
+        surv.position.y = ascT * ascT * 8.4;
+        if (Math.random() < dt * 7) {
+          this.vfx.spawnGeneratorSparks(surv.position.x, surv.position.y + 1.8, surv.position.z, 2, true);
+        }
+        if (surv.sacrificeTimer >= 4.2) {
+          surv.health = 'sacrificed';
+          surv.hookedOnId = null;
+          surv.sacrificeTimer = 0;
+          surv.position.y = 0;
+          if (hook) {
+            // Authentic DBD rule: Sacrificial Hook shatters & becomes permanently consumed!
+            hook.state = 'consumed';
+            hook.occupantId = null;
+            hook.mesh.rotation.z = 0.78;
+            hook.lanternLight.intensity = 0;
+            this.vfx.spawnWoodSplinters(hook.position.x, 2.0, hook.position.z, 12);
+            this.audio.playHookSabotage({ x: hook.position.x, y: 2.0, z: hook.position.z });
+          }
+        }
+        return;
+      }
+
+      // Keep impaled body locked tightly onto the meat hook & dripping blood onto floor!
+      if (hook) {
+        surv.position.set(hook.hookPoint.x, 0, hook.hookPoint.z);
+        surv.facingYaw = hook.rotationY;
+      }
+      surv.bloodTimer -= dt;
+      if (surv.bloodTimer <= 0) {
+        surv.bloodTimer = 2.5;
+        this.vfx.spawnBloodSpray(surv.position.x, 2.05, surv.position.z, 3);
+        this.vfx.spawnBloodPool(surv.position.x, surv.position.z);
+      }
+
+      surv.activityLabel = `ถูกแขวน (Stage ${surv.hookStages})`;
+
+      // Authentic Anti-Face-Camp Meter (active before Exit Gates are powered)
+      if (!this.gatesPowered) {
+        const dKiller = Math.hypot(surv.position.x - this.killer.position.x, surv.position.z - this.killer.position.z);
+        const allyNearHook = this.survivors.some(
+          (other) =>
+            other.id !== surv.id &&
+            (other.health === 'healthy' || other.health === 'injured') &&
+            Math.hypot(other.position.x - surv.position.x, other.position.z - surv.position.z) <= GAME_CONFIG.ANTICAMP_RADIUS,
+        );
+        if (dKiller <= GAME_CONFIG.ANTICAMP_RADIUS && !allyNearHook) {
+          const fillRate = dKiller <= 4.5 ? GAME_CONFIG.ANTICAMP_FILL_RATE_CLOSE : GAME_CONFIG.ANTICAMP_FILL_RATE_MID;
+          surv.antiCampProgress = Math.min(1, surv.antiCampProgress + fillRate * dt);
+        } else {
+          surv.antiCampProgress = Math.max(0, surv.antiCampProgress - GAME_CONFIG.ANTICAMP_DECAY_RATE * dt);
+        }
+
+        // AI Survivor Bot automatically uses guaranteed Self-Unhook once meter hits 100%!
+        if (surv.isBot && surv.antiCampProgress >= 1) {
+          this.performSelfUnhook(surv, false);
+          return;
+        }
+      } else {
+        surv.antiCampProgress = 0;
+      }
+
+      // Authentic DBD Stage 1: Hold [E / M1] to Attempt Escape (4% Kobe Self-Unhook, fail = -20s!)
+      if (surv.hookStages === 1 && !surv.isBot && surv.antiCampProgress < 1) {
+        if (intent.interact) {
+          const startedNow = surv.hookAttemptProgress <= 0.01;
+          surv.hookAttemptProgress = Math.min(1, surv.hookAttemptProgress + dt / 1.4);
+          if (startedNow) {
+            this.audio.playHookAttemptStrain(false, { x: surv.position.x, y: 2.2, z: surv.position.z });
+          }
+          if (isLocal) {
+            this.localActiveAction = {
+              label: '🪝 กำลังพยายามดึงตัวเองหลุดจากตะขอ (โอกาส 4% — พลาดเสีย 20 วิ)',
+              progress: surv.hookAttemptProgress,
+            };
+          }
+          if (surv.hookAttemptProgress >= 1) {
+            surv.hookAttemptProgress = 0;
+            if (Math.random() < 0.04) {
+              this.performSelfUnhook(surv, true);
+              return;
+            }
+            surv.hookStageTimer = Math.max(0.1, surv.hookStageTimer - 20);
+            surv.triggerHitFlinch();
+            const pos = { x: surv.position.x, y: 2.2, z: surv.position.z };
+            this.audio.playHookAttemptStrain(true, pos);
+            this.audio.playSurvivorScream(0.8, pos, false);
+            this.vfx.spawnBloodSpray(pos.x, 2.1, pos.z, 10);
+            this.onToast('🩸 ดึงตัวเองหลุดไม่สำเร็จ! (-20 วินาที — ระวังเข้าสู่ระยะ The Entity)', 2.4);
+          }
+        } else {
+          surv.hookAttemptProgress = Math.max(0, surv.hookAttemptProgress - dt * 2.5);
+        }
+      } else {
+        surv.hookAttemptProgress = 0;
+      }
+
+      surv.hookStageTimer -= dt;
+      if (surv.hookStageTimer <= 0) {
+        if (surv.hookStages === 1) {
+          surv.hookStages = 2;
+          surv.hookStageTimer = GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS;
+          surv.hookAttemptProgress = 0;
+          surv.entityStabImpulse = 0.85;
+          const pos = { x: surv.position.x, y: 2.3, z: surv.position.z };
+          this.audio.playEntityStage2Summon(pos);
+          this.audio.playSurvivorScream(0.9, pos, false);
+          this.vfx.spawnBloodSpray(pos.x, 2.15, pos.z, 12);
+          this.awardBP('sacrifice', 300, 'The Entity ปรากฏตัว (Stage 2)');
+          this.onToast(`🕷️ THE ENTITY ปรากฏตัว! ${surv.name} เข้าสู่ Hook Stage 2 — กด [Space] สู้กรงเล็บ!`, 3.0);
+        } else {
+          this.beginEntitySacrificeAscension(surv, hook, false);
+        }
+      }
+      return;
+    }
+
+    // 2. Carried horizontally over Killer's left shoulder -> Wiggle!
+    if (surv.carriedByKiller) {
+      surv.velocity.set(0, 0, 0);
+      surv.speed = 0;
+      surv.activityLabel = 'กำลังถูกอุ้ม';
+      surv.setAnimState('carried');
+      const sideX = Math.cos(this.killer.facingYaw) * 0.44;
+      const sideZ = -Math.sin(this.killer.facingYaw) * 0.44;
+      surv.position.set(this.killer.position.x + sideX, 1.12, this.killer.position.z + sideZ);
+      surv.facingYaw = this.killer.facingYaw + Math.PI;
+
+      if (intent.interact || intent.secondary) {
+        surv.wiggleProgress += dt / GAME_CONFIG.WIGGLE_ESCAPE_SECONDS;
+        if (isLocal) {
+          this.localActiveAction = { label: 'ดิ้นให้หลุด (Wiggle)', progress: surv.wiggleProgress };
+        }
+        if (surv.wiggleProgress >= 1) {
+          // Wiggle Escape!
+          surv.carriedByKiller = false;
+          surv.health = 'injured';
+          surv.wiggleProgress = 0;
+          surv.position.y = 0;
+          this.collision.resolveMovement(surv.position, GAME_CONFIG.SURVIVOR_RADIUS, GAME_CONFIG.SURVIVOR_HEIGHT);
+          surv.hitSpeedBoostTimer = 1.4;
+          this.killer.carryingSurvivorId = null;
+          this.killer.stunTimer = GAME_CONFIG.PALLET_STUN_DURATION;
+          this.audio.playPalletSlam(true, { x: this.killer.position.x, y: 1.5, z: this.killer.position.z });
+          if (isLocal) this.awardBP('survival', 500, 'ดิ้นหลุดจากบ่า Killer (Wiggle)');
+          this.onToast(`🔥 ${surv.name} ดิ้นหลุดจากบ่า Killer สำเร็จ!`, 2.8);
+        }
+      }
+      return;
+    }
+
+    // 3. Inside Locker
+    if (surv.insideLockerId) {
+      surv.activityLabel = 'ซ่อนในตู้';
+      surv.velocity.set(0, 0, 0);
+      surv.speed = 0;
+      if (intent.secondary && surv.isBot) {
+        this.exitLocker(surv, false);
+      }
+      return;
+    }
+
+    // 3.5. Immobilized inside The Trapper's Bear Trap!
+    if (surv.trappedInId) {
+      const trap = this.bearTraps.find((t) => t.id === surv.trappedInId);
+      if (!trap || trap.state !== 'trapped') {
+        surv.trappedInId = null;
+      } else {
+        surv.velocity.set(0, 0, 0);
+        surv.speed = 0;
+        surv.stance = 'idle';
+        surv.activityLabel = 'ติดกับดักหมี!';
+        surv.position.set(trap.position.x, 0, trap.position.z);
+        surv.setAnimState('stun');
+        if (intent.interact) {
+          trap.escapeProgress += dt / 3.2;
+          if (isLocal) {
+            this.localActiveAction = { label: '🪤 กำลังแงะกับดักหมีเพื่อหลุด!', progress: Math.min(1, trap.escapeProgress) };
+          }
+          if (trap.escapeProgress >= 1) {
+            trap.state = 'disarmed';
+            trap.trappedSurvivorId = null;
+            trap.escapeProgress = 0;
+            surv.trappedInId = null;
+            surv.hitSpeedBoostTimer = 0.9;
+            this.audio.playBearTrapSet(0.9);
+            if (isLocal) this.awardBP('survival', 400, 'หลุดจากกับดักหมี');
+            this.onToast(`🔓 ${surv.name} แงะตัวเองหลุดจากกับดักหมีสำเร็จ!`, 2.4);
+          }
+        }
+        return;
+      }
+    }
+
+    // 4. Dying (Crawling & Recovering)
+    if (surv.health === 'dying') {
+      surv.bleedoutTimer -= dt;
+      surv.bloodTimer -= dt;
+      if (surv.bloodTimer <= 0) {
+        surv.bloodTimer = 1.9;
+        this.vfx.spawnBloodPool(surv.position.x, surv.position.z);
+      }
+
+      if (surv.bleedoutTimer <= 0) {
+        surv.health = 'sacrificed';
+        this.onToast(`💀 ${surv.name} เสียเลือดหมดแล้ว!`, 3.0);
+        return;
+      }
+
+      // Crawling Survivor can escape through an open Hatch!
+      if (intent.interact && this.trySurvivorHatchEscape(surv)) {
+        return;
+      }
+
+      if (intent.interact && surv.recoverProgress < GAME_CONFIG.RECOVER_MAX_PROGRESS) {
+        surv.recoverProgress = Math.min(
+          GAME_CONFIG.RECOVER_MAX_PROGRESS,
+          surv.recoverProgress + dt / GAME_CONFIG.RECOVER_DURATION,
+        );
+        surv.velocity.set(0, 0, 0);
+        surv.speed = 0;
+        surv.activityLabel = 'พักฟื้น';
+        surv.setAnimState('crawl');
+        if (isLocal) {
+          this.localActiveAction = {
+            label: 'พักฟื้นตัวเอง (Recover — สูงสุด 95%)',
+            progress: surv.recoverProgress,
+          };
+        }
+        return;
+      }
+
+      const moving = Math.hypot(intent.moveX, intent.moveZ) > 0.05;
+      const crawlTarget = moving ? GAME_CONFIG.SURVIVOR_CRAWL_SPEED : 0;
+      surv.stepVelocityInertia(intent.moveX * crawlTarget, intent.moveZ * crawlTarget, dt, 12, 16);
+      const crawlSpeed = Math.hypot(surv.velocity.x, surv.velocity.z);
+      surv.speed = crawlSpeed;
+      if (crawlSpeed > 0.03) {
+        surv.position.x += surv.velocity.x * dt;
+        surv.position.z += surv.velocity.z * dt;
+        this.collision.resolveMovement(surv.position, GAME_CONFIG.SURVIVOR_RADIUS, 0.55);
+        surv.facingYaw = this.lerpAngle(surv.facingYaw, Math.atan2(surv.velocity.x, surv.velocity.z), Math.min(1, dt * 8));
+
+        // Dying (crawling) Survivors can escape through Open Exit Gates!
+        if (this.gatesPowered) {
+          for (const gate of this.map.exitGates) {
+            if (gate.state !== 'open') continue;
+            const dx = Math.abs(surv.position.x - gate.mesh.position.x);
+            const dz = Math.abs(surv.position.z - gate.mesh.position.z);
+            if (dx < 2.55 && dz < 1.85) {
+              surv.velocity.set(0, 0, 0);
+              surv.health = 'escaped';
+              if (isLocal) this.awardBP('survival', 5000, 'คลานหลบหนีผ่าน Exit Gate สำเร็จ!');
+              this.audio.playGeneratorComplete({ x: gate.mesh.position.x, y: 2.0, z: gate.mesh.position.z });
+              this.onToast(`🏃‍♂️ ${surv.name} คลานหลบหนีออกจากแผนที่สำเร็จ!`, 3.2);
+              return;
+            }
+          }
+        }
+      }
+      surv.setAnimState('crawl');
+      return;
+    }
+
+    // 5. Injured Blood Trail droplets (Sloppy Butcher Hemorrhage doubles blood frequency!)
+    if (surv.health === 'injured') {
+      surv.bloodTimer -= dt;
+      if (surv.bloodTimer <= 0) {
+        surv.bloodTimer = surv.mangledTimer > 0 ? 1.05 : 2.1;
+        this.vfx.spawnBloodPool(surv.position.x, surv.position.z);
+      }
+    }
+
+    // 5.5. Equipped Survivor Item Usage (Right-Click / Key F): Med-Kit, Flashlight, Toolbox Sabotage, Map, Key!
+    if (intent.useItem && surv.equippedItem !== 'none' && surv.itemCharges > 0) {
+      if (this.trySurvivorUseItem(dt, surv, isLocal)) {
+        return;
+      }
+    }
+
+    // 6. Bot Secondary Action (Drop Pallet / Vault Window)
+    if (surv.isBot && intent.secondary) {
+      if (this.trySurvivorSecondaryAction(surv)) return;
+    }
+
+    // 7. Continuous Primary Interact (Unhook -> Heal Ally -> Repair Gen -> Open Exit Gate)
+    if (intent.interact) {
+      if (this.trySurvivorPrimaryInteract(dt, surv, isLocal)) {
+        surv.velocity.set(0, 0, 0);
+        surv.speed = 0;
+        return;
+      }
+    }
+
+    // 8. Normal Movement (Healthy or Injured) with Physical Acceleration/Deceleration Inertia!
+    const isMoving = Math.hypot(intent.moveX, intent.moveZ) > 0.05;
+    let targetSpeed = 0;
+    let stance: MovementStance = 'idle';
+
+    if (!isMoving) {
+      stance = intent.crouch ? 'crouch' : 'idle';
+    } else if (surv.hitSpeedBoostTimer > 0 || surv.sprintBoostTimer > 0) {
+      stance = 'sprint';
+      targetSpeed = GAME_CONFIG.SURVIVOR_HIT_BOOST_SPEED;
+    } else if (intent.crouch) {
+      stance = 'crouch';
+      targetSpeed = GAME_CONFIG.SURVIVOR_CROUCH_SPEED;
+    } else if (intent.sprint) {
+      stance = 'sprint';
+      // Survivor Perk: Sprint Burst triggers on sprint start when not Exhausted!
+      if (surv.hasPerk('sprint_burst') && surv.exhaustedTimer <= 0 && surv.sprintBoostTimer <= 0) {
+        surv.sprintBoostTimer = 3.0;
+        surv.exhaustedTimer = this.getExhaustedDuration('sprint_burst');
+        targetSpeed = GAME_CONFIG.SURVIVOR_HIT_BOOST_SPEED;
+        if (isLocal) {
+          this.audio.playSprintBurstWhoosh();
+          this.recordTutorialProgress('use_item_or_perk', 1);
+          this.onToast('⚡ SPRINT BURST! ความเร็ว 150% นาน 3 วินาที', 1.8);
+        }
+      } else {
+        targetSpeed = GAME_CONFIG.SURVIVOR_SPRINT_SPEED;
+      }
+    } else {
+      stance = 'walk';
+      targetSpeed = GAME_CONFIG.SURVIVOR_WALK_SPEED;
+    }
+
+    surv.stepVelocityInertia(isMoving ? intent.moveX * targetSpeed : 0, isMoving ? intent.moveZ * targetSpeed : 0, dt, 18, 23);
+    const speed = Math.hypot(surv.velocity.x, surv.velocity.z);
+    const effectivelyMoving = speed > 0.08;
+    surv.stance = effectivelyMoving ? stance : intent.crouch ? 'crouch' : 'idle';
+    surv.speed = speed;
+
+    if (speed > 0.04) {
+      surv.position.x += surv.velocity.x * dt;
+      surv.position.z += surv.velocity.z * dt;
+      this.collision.resolveMovement(
+        surv.position,
+        GAME_CONFIG.SURVIVOR_RADIUS,
+        surv.stance === 'crouch' ? GAME_CONFIG.SURVIVOR_CROUCH_HEIGHT : GAME_CONFIG.SURVIVOR_HEIGHT,
+      );
+      surv.facingYaw = this.lerpAngle(surv.facingYaw, Math.atan2(surv.velocity.x, surv.velocity.z), Math.min(1, dt * 13));
+
+      if (isLocal && surv.stance === 'crouch') {
+        this.recordTutorialProgress('crouch_walk', dt);
+      }
+
+      // Leave Scratch Marks when sprinting!
+      if (surv.stance === 'sprint') {
+        surv.scratchTimer -= dt;
+        if (surv.scratchTimer <= 0) {
+          surv.scratchTimer = 0.42;
+          this.vfx.spawnScratchMark(surv.position.x, surv.position.z);
+        }
+      }
+
+      // Spatial Footstep audio
+      const stride = surv.stance === 'sprint' ? 0.34 : surv.stance === 'crouch' ? 0.62 : 0.48;
+      surv.footstepAccum += dt;
+      if (surv.footstepAccum >= stride) {
+        surv.footstepAccum = 0;
+        const distToLocal = Math.hypot(
+          surv.position.x - this.localActor.position.x,
+          surv.position.z - this.localActor.position.z,
+        );
+        const atten = isLocal ? 1 : Math.max(0, 1 - distToLocal / 16);
+        this.audio.playFootstep(
+          'survivor',
+          surv.stance === 'sprint',
+          surv.stance === 'crouch',
+          atten,
+          isLocal ? null : { x: surv.position.x, y: 0.1, z: surv.position.z },
+        );
+      }
+
+      // Check if Survivor stepped onto an ARMED Bear Trap!
+      for (const trap of this.bearTraps) {
+        if (trap.state !== 'armed') continue;
+        const dTrap = Math.hypot(surv.position.x - trap.position.x, surv.position.z - trap.position.z);
+        if (dTrap <= 0.78) {
+          trap.state = 'trapped';
+          trap.trappedSurvivorId = surv.id;
+          trap.escapeProgress = 0;
+          surv.trappedInId = trap.id;
+          surv.position.set(trap.position.x, 0, trap.position.z);
+          surv.velocity.set(0, 0, 0);
+          surv.speed = 0;
+          surv.triggerHitFlinch();
+          if (surv.health === 'healthy') {
+            surv.health = 'injured';
+          }
+          const distLocal = Math.hypot(
+            trap.position.x - this.localActor.position.x,
+            trap.position.z - this.localActor.position.z,
+          );
+          const trapPos = { x: trap.position.x, y: 0.35, z: trap.position.z };
+          this.audio.playBearTrapSnap(Math.max(0.35, 1 - distLocal / 40), trapPos);
+          this.audio.playSurvivorScream(Math.max(0.35, 1 - distLocal / 40), { x: trap.position.x, y: 1.4, z: trap.position.z }, false);
+          this.vfx.spawnBloodPool(trap.position.x, trap.position.z);
+          this.vfx.spawnBloodSpray(trap.position.x, 0.45, trap.position.z, 16);
+          this.awardBP('deviousness', 1000, 'เหยื่อเหยียบกับดักหมี (Trap Catch)');
+          this.emitLoudNoise(trap.position.x, 1.5, trap.position.z, `${surv.name} เหยียบกับดักหมี!`, true);
+          this.onToast(`🪤 SNAP! ${surv.name} เหยียบกับดักหมีของ The Trapper!`, 3.0);
+          return;
+        }
+      }
+
+      // Check Escape through an Open Exit Gate!
+      if (this.gatesPowered) {
+        for (const gate of this.map.exitGates) {
+          if (gate.state !== 'open') continue;
+          const dx = Math.abs(surv.position.x - gate.mesh.position.x);
+          const dz = Math.abs(surv.position.z - gate.mesh.position.z);
+          if (dx < 2.55 && dz < 1.65) {
+            surv.velocity.set(0, 0, 0);
+            surv.health = 'escaped';
+            if (isLocal) this.awardBP('survival', 5000, 'หลบหนีผ่าน Exit Gate สำเร็จ!');
+            this.audio.playGeneratorComplete({ x: gate.mesh.position.x, y: 2.0, z: gate.mesh.position.z });
+            this.onToast(`🏃‍♂️ ${surv.name} หลบหนีออกจากแผนที่สำเร็จ!`, 3.2);
+            return;
+          }
+        }
+      }
+    }
+
+    // Drive authentic animation state
+    if (surv.health === 'injured') {
+      if (surv.stance === 'sprint') surv.setAnimState('injured_run');
+      else if (surv.stance === 'walk') surv.setAnimState('injured_walk');
+      else if (surv.stance === 'crouch') surv.setAnimState(effectivelyMoving ? 'crouch_walk' : 'crouch_idle');
+      else surv.setAnimState('injured_idle');
+    } else {
+      if (surv.stance === 'sprint') surv.setAnimState('run');
+      else if (surv.stance === 'walk') surv.setAnimState('walk');
+      else if (surv.stance === 'crouch') surv.setAnimState(effectivelyMoving ? 'crouch_walk' : 'crouch_idle');
+      else surv.setAnimState('idle');
+    }
+  }
+
+  private trySurvivorPrimaryInteract(dt: number, surv: CharacterActor, isLocal: boolean): boolean {
+    // 0. Jump into open Hatch immediately!
+    if (this.trySurvivorHatchEscape(surv)) {
+      return true;
+    }
+
+    // 0.5. Free a teammate trapped in The Trapper's Bear Trap!
+    for (const ally of this.survivors) {
+      if (ally.id === surv.id || !ally.trappedInId) continue;
+      const d = Math.hypot(surv.position.x - ally.position.x, surv.position.z - ally.position.z);
+      if (d <= 2.15) {
+        const trap = this.bearTraps.find((t) => t.id === ally.trappedInId);
+        if (trap && trap.state === 'trapped') {
+          trap.escapeProgress += dt / 1.8;
+          surv.activityLabel = 'ช่วยเพื่อนจากกับดัก';
+          surv.setAnimState('heal');
+          if (isLocal) {
+            this.localActiveAction = { label: `🪤 กำลังแงะกับดักช่วย ${ally.name}`, progress: Math.min(1, trap.escapeProgress) };
+          }
+          if (trap.escapeProgress >= 1) {
+            trap.state = 'disarmed';
+            trap.trappedSurvivorId = null;
+            trap.escapeProgress = 0;
+            ally.trappedInId = null;
+            this.audio.playBearTrapSet(0.9);
+            if (isLocal) {
+              this.awardBP('altruism', 500, 'ช่วยเพื่อนออกจากกับดักหมี');
+              this.recordTutorialProgress('altruism', 1);
+            }
+            this.onToast(`🤝 ${surv.name} แงะกับดักหมีช่วย ${ally.name} สำเร็จ!`, 2.6);
+          }
+          return true;
+        }
+      }
+    }
+
+    // 0.8. Disarm an armed Bear Trap safely!
+    for (const trap of this.bearTraps) {
+      if (trap.state !== 'armed') continue;
+      const d = Math.hypot(surv.position.x - trap.position.x, surv.position.z - trap.position.z);
+      if (d <= 1.85 && d > 0.72) {
+        trap.disarmProgress = Math.min(1, trap.disarmProgress + dt / 2.2);
+        surv.activityLabel = 'ปลดกับดักหมี';
+        surv.setAnimState('search_chest');
+        surv.facingYaw = Math.atan2(trap.position.x - surv.position.x, trap.position.z - surv.position.z);
+        if (isLocal) {
+          this.localActiveAction = { label: '🔧 กำลังปลดชนวนกับดักหมี (Disarm)...', progress: trap.disarmProgress };
+        }
+        if (trap.disarmProgress >= 1) {
+          trap.state = 'disarmed';
+          trap.disarmProgress = 0;
+          this.audio.playBearTrapSet(0.9);
+          if (isLocal) this.awardBP('boldness', 300, 'ปลดชนวนกับดักหมี (Disarm)');
+          this.emitLoudNoise(trap.position.x, 0.9, trap.position.z, 'กับดักหมีถูกปลดชนวน!', false);
+          this.onToast(`🔧 ${surv.name} ปลดชนวนกับดักหมีสำเร็จ!`, 2.4);
+        }
+        return true;
+      }
+    }
+
+    // 1. Unhook a hooked teammate (cannot rescue once Stage 3 Entity Ascension has begun!)
+    for (const ally of this.survivors) {
+      if (ally.id === surv.id || ally.health !== 'hooked' || ally.sacrificeTimer > 0) continue;
+      const d = Math.hypot(surv.position.x - ally.position.x, surv.position.z - ally.position.z);
+      if (d <= 2.2) {
+        surv.startActionLock('unhook', ally.id, GAME_CONFIG.UNHOOK_DURATION);
+        surv.velocity.set(0, 0, 0);
+        surv.facingYaw = Math.atan2(ally.position.x - surv.position.x, ally.position.z - surv.position.z);
+        surv.activityLabel = 'ช่วยเพื่อน';
+        surv.setAnimState('heal');
+        if (isLocal) {
+          this.localActiveAction = { label: `กำลังช่วย ${ally.name} ลงจากตะขอ...`, progress: 0.5 };
+        }
+        return true;
+      }
+    }
+
+    // 2. Heal an Injured or Dying teammate
+    for (const ally of this.survivors) {
+      if (ally.id === surv.id) continue;
+      if (ally.health !== 'injured' && !(ally.health === 'dying' && !ally.carriedByKiller)) continue;
+      const d = Math.hypot(surv.position.x - ally.position.x, surv.position.z - ally.position.z);
+      if (d <= 2.0) {
+        surv.activityLabel = 'รักษาเพื่อน';
+        surv.setAnimState('heal');
+        surv.facingYaw = Math.atan2(ally.position.x - surv.position.x, ally.position.z - surv.position.z);
+        ally.beingHealedThisTick = true;
+
+        if (ally.health === 'dying') {
+          ally.recoverProgress += dt / 8.0; // Fast pick-up from Dying using existing recover progress
+          if (isLocal) {
+            this.localHealingTargetId = ally.id;
+            this.localActiveAction = { label: `กำลังพยุง ${ally.name} ลุกขึ้น`, progress: Math.min(1, ally.recoverProgress) };
+          }
+          if (ally.recoverProgress >= 1) {
+            ally.health = 'injured';
+            ally.recoverProgress = 0;
+            ally.healProgress = 0;
+            if (isLocal) {
+              this.awardBP('altruism', 400, 'พยุงเพื่อนลุกขึ้น');
+              this.recordTutorialProgress('altruism', 1);
+            }
+            this.onToast(`💚 ${surv.name} ช่วยพยุง ${ally.name} ลุกขึ้นแล้ว!`, 2.4);
+          }
+        } else {
+          const medkitBonus = surv.equippedItem === 'medkit' && surv.itemCharges > 0 ? 1.45 : 1.0;
+          const mangledPenalty = ally.mangledTimer > 0 ? 0.75 : 1.0;
+          if (medkitBonus > 1) {
+            surv.itemCharges = Math.max(0, surv.itemCharges - dt * 1.1);
+            if (surv.itemCharges <= 0) {
+              if (isLocal) this.localItemDepleted = true;
+              surv.equipItem('none');
+            }
+          }
+          ally.healProgress += (dt / GAME_CONFIG.HEAL_DURATION) * medkitBonus * mangledPenalty;
+          if (isLocal) {
+            this.localHealingTargetId = ally.id;
+            this.localActiveAction = {
+              label: `กำลังรักษา ${ally.name}${medkitBonus > 1 ? ' (Med-Kit +45%)' : ''}${mangledPenalty < 1 ? ' (Mangled)' : ''}`,
+              progress: Math.min(1, ally.healProgress),
+            };
+          }
+          if (ally.healProgress >= 1) {
+            ally.health = 'healthy';
+            ally.healProgress = 0;
+            ally.selfHealProgress = 0;
+            ally.mangledTimer = 0;
+            if (isLocal) {
+              this.awardBP('altruism', 600, 'รักษาเพื่อนหายบาดเจ็บ (Heal)');
+              this.recordTutorialProgress('altruism', 1);
+            }
+            this.onToast(`💚 ${surv.name} รักษา ${ally.name} หายบาดเจ็บแล้ว!`, 2.4);
+          }
+        }
+        return true;
+      }
+    }
+
+    // 3. Repair nearest incomplete Generator (Toolbox grants +50% speed!)
+    for (const gen of this.map.generators) {
+      if (gen.state !== 'incomplete') continue;
+      const d = Math.hypot(surv.position.x - gen.position.x, surv.position.z - gen.position.z);
+      if (d <= 2.3) {
+        // Conspicuous action cancels basekit Unhook Endurance (authentic DBD rule)
+        if (surv.enduranceTimer > 0.6) surv.enduranceTimer = 0;
+        gen.regressing = false;
+        gen.activeRepairers = (gen.activeRepairers ?? 0) + 1;
+        const coopMult = gen.activeRepairers >= 3 ? 0.75 : gen.activeRepairers === 2 ? 0.85 : 1.0;
+        const hasToolbox = surv.equippedItem === 'toolbox' && surv.itemCharges > 0;
+        const toolboxMult = hasToolbox ? 1.5 : 1.0;
+        if (hasToolbox) {
+          surv.itemCharges = Math.max(0, surv.itemCharges - dt * 1.15);
+          if (surv.itemCharges <= 0) {
+            surv.equipItem('none');
+            if (isLocal) this.onToast('🧰 กล่องเครื่องมือ (Toolbox) หมดพลังงานแล้ว', 1.8);
+          }
+        }
+        const repairDelta = (dt / this.settings.genRepairSeconds) * coopMult * toolboxMult;
+        gen.progress = Math.min(1, gen.progress + repairDelta);
+        surv.activityLabel = 'ซ่อมไฟ';
+        surv.setAnimState('repair');
+        surv.facingYaw = Math.atan2(gen.position.x - surv.position.x, gen.position.z - surv.position.z);
+
+        if (isLocal) {
+          this.localRepairingGenId = gen.id;
+          this.bpRepairProgressBucket += repairDelta;
+          this.recordTutorialProgress('gen_progress', repairDelta * 100);
+          if (this.bpRepairProgressBucket >= 0.08) {
+            this.bpRepairProgressBucket -= 0.08;
+            this.awardBP('objectives', 160, 'ซ่อม Generator');
+          }
+          this.localActiveAction = {
+            label: `กำลังซ่อม ${gen.labelTh}${hasToolbox ? ' (Toolbox +50%)' : ''}`,
+            progress: gen.progress,
+          };
+        }
+
+        if (gen.progress >= 1) {
+          this.completeGenerator(gen);
+        }
+        return true;
+      }
+    }
+
+    // 3.5. Unlock Closed Hatch with Skeleton Key!
+    if (
+      this.activeHatch &&
+      this.activeHatch.state === 'closed' &&
+      surv.equippedItem === 'key' &&
+      surv.itemCharges > 0
+    ) {
+      const dH = Math.hypot(surv.position.x - this.activeHatch.position.x, surv.position.z - this.activeHatch.position.z);
+      if (dH <= GAME_CONFIG.HATCH_INTERACT_RANGE) {
+        return this.channelKeyUnlockHatch(dt, surv, isLocal);
+      }
+    }
+
+    // 4. Open Powered Exit Gate Switch
+    if (this.gatesPowered) {
+      for (const gate of this.map.exitGates) {
+        if (gate.state !== 'powered') continue;
+        const d = Math.hypot(surv.position.x - gate.switchPosition.x, surv.position.z - gate.switchPosition.z);
+        if (d <= 2.35) {
+          gate.progress = Math.min(1, gate.progress + dt / GAME_CONFIG.EXIT_GATE_OPEN_SECONDS);
+          surv.activityLabel = 'เปิดประตู';
+          surv.setAnimState('gate_switch');
+          surv.facingYaw = Math.atan2(gate.switchPosition.x - surv.position.x, gate.switchPosition.z - surv.position.z);
+          if (isLocal) {
+            this.localActiveAction = { label: `กำลังเปิด ${gate.labelTh}`, progress: gate.progress };
+          }
+          if (gate.progress >= 1) {
+            if (isLocal) this.awardBP('objectives', 1250, 'เปิดประตู Exit Gate');
+            this.openExitGate(gate);
+          }
+          return true;
+        }
+      }
+    }
+
+    // 5. Search Supply Chest for Random Survivor Item (Med-Kit / Flashlight / Toolbox / Map / Key)
+    for (const chest of this.map.chests) {
+      if (chest.state !== 'closed') continue;
+      const d = Math.hypot(surv.position.x - chest.position.x, surv.position.z - chest.position.z);
+      if (d <= 2.05) {
+        chest.searchProgress = Math.min(1, (chest.searchProgress ?? 0) + dt / 3.8);
+        surv.activityLabel = 'ค้นกล่อง';
+        surv.setAnimState('search_chest');
+        surv.facingYaw = Math.atan2(chest.position.x - surv.position.x, chest.position.z - surv.position.z);
+        if (isLocal) {
+          this.localActiveAction = { label: `กำลังค้นหาไอเทมใน ${chest.labelTh}`, progress: chest.searchProgress };
+        }
+        if (chest.searchProgress >= 1) {
+          chest.state = 'opened';
+          const lootId = pickRandomChestItem();
+          const def = ITEM_BY_ID[lootId];
+          surv.equipItem(lootId);
+          this.audio.playChestOpen();
+          if (isLocal) this.awardBP('objectives', 250, 'ค้นกล่อง Chest');
+          this.onToast(`📦 ${surv.name} ค้นกล่องพบ ${def.icon} ${def.nameTh} (${def.nameEn})!`, 3.2);
+        }
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Handles Active Item Use (Right-Click / Key F) for all 5 Survivor Items!
+   * Returns true if the item usage freezes movement (Self-Heal, Sabotage, Key Unlock);
+   * returns false for movable channeling (Flashlight aim, Map aura, Key aura).
+   */
+  private trySurvivorUseItem(dt: number, surv: CharacterActor, isLocal: boolean): boolean {
+    const item = surv.equippedItem;
+    if (isLocal) {
+      this.recordTutorialProgress('use_item_or_perk', 1);
+    }
+
+    // 1. Med-Kit: Self-Heal while Injured
+    if (item === 'medkit' && surv.health === 'injured') {
+      surv.beingHealedThisTick = true;
+      const mangledPenalty = surv.mangledTimer > 0 ? 0.75 : 1.0;
+      surv.selfHealProgress += (dt / 15.0) * mangledPenalty;
+      surv.itemCharges = Math.max(0, surv.itemCharges - dt * 1.45);
+      surv.velocity.set(0, 0, 0);
+      surv.speed = 0;
+      surv.activityLabel = 'รักษาตัวเอง';
+      surv.setAnimState('self_heal');
+      if (isLocal) {
+        this.localActiveAction = {
+          label: `🩹 รักษาตัวเองด้วย Med-Kit${mangledPenalty < 1 ? ' (Mangled)' : ''}`,
+          progress: Math.min(1, surv.selfHealProgress),
+        };
+      }
+      if (surv.selfHealProgress >= 1) {
+        surv.health = 'healthy';
+        surv.selfHealProgress = 0;
+        surv.healProgress = 0;
+        surv.mangledTimer = 0;
+        if (isLocal) this.awardBP('survival', 400, 'รักษาตัวเองด้วย Med-Kit');
+        this.onToast(`🩹 ${surv.name} รักษาตัวเองด้วย Med-Kit สำเร็จ!`, 2.4);
+      }
+      if (surv.itemCharges <= 0) {
+        if (isLocal) this.localItemDepleted = true;
+        surv.equipItem('none');
+      }
+      return true;
+    }
+
+    // 2. Toolbox: Sabotage nearby ready Sacrificial Hook (disables Hook for 30s!)
+    if (item === 'toolbox') {
+      for (const hook of this.map.hooks) {
+        if (hook.state !== 'ready') continue;
+        const d = Math.hypot(surv.position.x - hook.position.x, surv.position.z - hook.position.z);
+        if (d <= 2.2) {
+          hook.sabotageProgress = Math.min(1, (hook.sabotageProgress ?? 0) + dt / 2.8);
+          surv.itemCharges = Math.max(0, surv.itemCharges - dt * 2.2);
+          surv.velocity.set(0, 0, 0);
+          surv.speed = 0;
+          surv.activityLabel = 'พังตะขอ';
+          surv.setAnimState('repair');
+          surv.facingYaw = Math.atan2(hook.position.x - surv.position.x, hook.position.z - surv.position.z);
+          if (isLocal) {
+            this.localActiveAction = { label: `🧰 กำลังทำลาย ${hook.labelTh} (Sabotage)`, progress: hook.sabotageProgress };
+          }
+          if (hook.sabotageProgress >= 1) {
+            hook.state = 'sabotaged';
+            hook.sabotageTimer = 30;
+            hook.sabotageProgress = 0;
+            hook.mesh.rotation.z = 0.72;
+            hook.lanternLight.intensity = 0;
+            this.vfx.spawnGeneratorSparks(hook.position.x, 1.4, hook.position.z, 12, false);
+            this.audio.playHookSabotage({ x: hook.position.x, y: 1.5, z: hook.position.z });
+            if (isLocal) this.awardBP('boldness', 500, 'ทำลายตะขอ (Hook Sabotage)');
+            this.emitLoudNoise(hook.position.x, 2.0, hook.position.z, 'ตะขอถูกทำลาย (Sabotage)!', true);
+            this.onToast(`🧰 ${surv.name} ทำลาย ${hook.labelTh} สำเร็จ! (ใช้ไม่ได้ 30 วินาที)`, 2.8);
+          }
+          if (surv.itemCharges <= 0) surv.equipItem('none');
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // 3. Key: Unlock Closed Hatch OR Read Killer Aura within 24m
+    if (item === 'key') {
+      if (this.activeHatch && this.activeHatch.state === 'closed') {
+        const dH = Math.hypot(surv.position.x - this.activeHatch.position.x, surv.position.z - this.activeHatch.position.z);
+        if (dH <= GAME_CONFIG.HATCH_INTERACT_RANGE) {
+          return this.channelKeyUnlockHatch(dt, surv, isLocal);
+        }
+      }
+      surv.keyChanneling = true;
+      surv.itemCharges = Math.max(0, surv.itemCharges - dt);
+      if (surv.itemCharges <= 0) surv.equipItem('none');
+      return false;
+    }
+
+    // 4. Map: Reveal Generators, Exit Gates & Hatch Auras across entire map!
+    if (item === 'map') {
+      surv.mapChanneling = true;
+      surv.itemCharges = Math.max(0, surv.itemCharges - dt);
+      if (surv.itemCharges <= 0) surv.equipItem('none');
+      return false;
+    }
+
+    // 5. Flashlight: Project 3D beam & Blind Killer (+ Flashlight Save if carrying!)
+    if (item === 'flashlight') {
+      surv.flashlightActive = true;
+      surv.flashlightAimYaw = isLocal ? surv.yaw + Math.PI : surv.facingYaw;
+      surv.itemCharges = Math.max(0, surv.itemCharges - dt);
+
+      const aimX = Math.sin(surv.flashlightAimYaw);
+      const aimZ = Math.cos(surv.flashlightAimYaw);
+      const toKX = this.killer.position.x - surv.position.x;
+      const toKZ = this.killer.position.z - surv.position.z;
+      const dK = Math.hypot(toKX, toKZ);
+
+      if (dK <= 9.5 && dK > 0.5 && this.killer.blindTimer <= 0) {
+        const beamDot = (toKX * aimX + toKZ * aimZ) / dK;
+        const killerFwdX = Math.sin(this.killer.facingYaw);
+        const killerFwdZ = Math.cos(this.killer.facingYaw);
+        // Killer must be roughly facing toward the Flashlight beam
+        const facingDot = (-toKX * killerFwdX - toKZ * killerFwdZ) / dK;
+        const los = this.collision.hasVisionLineOfSight(surv.position.x, surv.position.z, this.killer.position.x, this.killer.position.z);
+
+        if (beamDot > 0.84 && facingDot > 0.25 && los) {
+          this.killer.blindProgress = Math.min(1, this.killer.blindProgress + dt / 1.25);
+          if (isLocal) {
+            this.localActiveAction = { label: '🔦 กำลังส่องตา Killer (Blinding...)', progress: this.killer.blindProgress };
+          }
+          if (this.killer.blindProgress >= 1) {
+            this.killer.blindProgress = 0;
+            this.killer.blindTimer = 2.2;
+            this.audio.playFlashlightBlind();
+
+            // FLASHLIGHT SAVE if Killer is carrying a Survivor!
+            if (this.killer.carryingSurvivorId) {
+              const saved = this.survivors.find((s) => s.id === this.killer.carryingSurvivorId);
+              if (saved) {
+                saved.carriedByKiller = false;
+                saved.health = 'injured';
+                saved.position.y = 0;
+                this.collision.resolveMovement(saved.position, GAME_CONFIG.SURVIVOR_RADIUS, GAME_CONFIG.SURVIVOR_HEIGHT);
+                saved.hitSpeedBoostTimer = 1.6;
+                if (isLocal) this.awardBP('altruism', 1000, 'Flashlight Save ช่วยเพื่อน!');
+                this.onToast(`🔦⚡ FLASHLIGHT SAVE! ${surv.name} ส่องไฟฉายช่วย ${saved.name} หลุดจาก Killer!`, 3.6);
+              }
+              this.killer.carryingSurvivorId = null;
+              this.killer.stunTimer = 1.9;
+              this.killer.actionLockTimer = 0;
+              this.killer.actionLockKind = 'none';
+              this.killer.actionLockTargetId = null;
+            } else {
+              if (isLocal) this.awardBP('boldness', 400, 'ส่องไฟฉายตาบอด (Killer Blind)');
+              this.onToast(`🔦 KILLER BLINDED! ${surv.name} ส่องไฟฉายทำให้ Killer ตาบอดชั่วคราว!`, 2.6);
+            }
+          }
+        }
+      }
+
+      if (surv.itemCharges <= 0) {
+        if (isLocal) this.localItemDepleted = true;
+        surv.equipItem('none');
+      }
+      return false;
+    }
+
+    return false;
+  }
+
+  private channelKeyUnlockHatch(dt: number, surv: CharacterActor, isLocal: boolean): boolean {
+    if (!this.activeHatch) return false;
+    surv.keyUnlockProgress = Math.min(1, surv.keyUnlockProgress + dt / 2.2);
+    surv.velocity.set(0, 0, 0);
+    surv.speed = 0;
+    surv.activityLabel = 'ไขเปิด Hatch';
+    surv.setAnimState('search_chest');
+    if (isLocal) {
+      this.localActiveAction = { label: '🗝️ กำลังใช้กุญแจผีไขเปิด Hatch...', progress: surv.keyUnlockProgress };
+    }
+    if (surv.keyUnlockProgress >= 1) {
+      surv.keyUnlockProgress = 0;
+      this.activeHatch.state = 'open';
+      surv.equipItem('none'); // Consumes Key on Hatch unlock
+      this.audio.playSelfUnhookSuccess();
+      this.onToast(`🗝️ ${surv.name} ใช้กุญแจผีไขเปิด Hatch ที่ถูกปิดได้สำเร็จ! รีบกระโดดลงไปเลย!`, 3.6);
+    }
+    return true;
+  }
+
+  private trySurvivorSecondaryAction(surv: CharacterActor): boolean {
+    if (surv.health !== 'healthy' && surv.health !== 'injured') return false;
+
+    // Exit Locker if currently inside
+    if (surv.insideLockerId) {
+      this.exitLocker(surv, surv.stance === 'sprint');
+      return true;
+    }
+
+    // 1. Pallet Drop or Pallet Vault
+    for (const pal of this.map.pallets) {
+      const d = Math.hypot(surv.position.x - pal.position.x, surv.position.z - pal.position.z);
+      if (d > 2.05) continue;
+
+      if (pal.state === 'up') {
+        this.dropPallet(pal, surv);
+        return true;
+      }
+      if (pal.state === 'dropped') {
+        this.startVaultAcross(surv, pal.position, pal.rotationY, surv.stance === 'sprint', pal.id);
+        return true;
+      }
+    }
+
+    // 2. Window Vault (with Entity Blocker after 3 vaults in Chase!)
+    for (const win of this.map.windows) {
+      if (win.state !== 'open') continue;
+      const d = Math.hypot(surv.position.x - win.position.x, surv.position.z - win.position.z);
+      if (d > 1.75) continue;
+
+      const isFast = surv.stance === 'sprint';
+      this.startVaultAcross(surv, win.position, win.rotationY, isFast, win.id);
+
+      if (surv.inChase) {
+        const count = (surv.chaseWindowVaults.get(win.id) ?? 0) + 1;
+        surv.chaseWindowVaults.set(win.id, count);
+        if (count >= GAME_CONFIG.WINDOW_MAX_CHASE_VAULTS) {
+          win.state = 'blocked';
+          win.blockedTimer = GAME_CONFIG.WINDOW_BLOCK_DURATION;
+          this.onToast('🕸️ The Entity ล็อกหน้าต่างชั่วคราว (กระโดดซ้ำครบ 3 ครั้งระหว่างไล่ล่า)', 2.5);
+        }
+      }
+      if (isFast) {
+        this.emitLoudNoise(win.position.x, 1.4, win.position.z, 'กระโดดหน้าต่างเร็ว (Fast Vault)', false);
+      }
+      return true;
+    }
+
+    // 3. Enter Locker
+    for (const lock of this.map.lockers) {
+      if (lock.state !== 'empty') continue;
+      const d = Math.hypot(surv.position.x - lock.position.x, surv.position.z - lock.position.z);
+      if (d > 1.7) continue;
+
+      lock.state = 'occupied';
+      lock.occupantId = surv.id;
+      lock.doorAnimTimer = 0.65;
+      surv.insideLockerId = lock.id;
+      surv.position.set(lock.position.x, 0, lock.position.z);
+      const fast = surv.stance === 'sprint';
+      this.audio.playVaultScuff(fast);
+      if (fast) {
+        this.emitLoudNoise(lock.position.x, 1.4, lock.position.z, 'เข้าตู้เสียงดัง (Fast Locker)', false);
+      }
+      if (surv.id === this.localActor.id) {
+        this.onToast('ซ่อนตัวในตู้ Locker แล้ว — กด [Space] เพื่อออก', 2.2);
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  private exitLocker(surv: CharacterActor, fast: boolean): void {
+    const lock = this.map.lockers.find((l) => l.id === surv.insideLockerId);
+    if (lock) {
+      lock.state = 'empty';
+      lock.occupantId = null;
+      lock.doorAnimTimer = 0.65;
+      surv.position.copy(lock.position).addScaledVector(lock.frontNormal, 1.15);
+    }
+    surv.insideLockerId = null;
+    this.audio.playVaultScuff(fast);
+  }
+
+  private dropPallet(pal: PalletEntity, dropper: CharacterActor): void {
+    pal.state = 'dropped';
+    dropper.triggerPalletDropAnim();
+    dropper.facingYaw = Math.atan2(pal.position.x - dropper.position.x, pal.position.z - dropper.position.z);
+    if (pal.colliderId) {
+      this.collision.setBoxEnabled(pal.colliderId, true);
+    }
+
+    // Check Pallet Stun on Killer!
+    const distKiller = Math.hypot(this.killer.position.x - pal.position.x, this.killer.position.z - pal.position.z);
+    if (distKiller <= GAME_CONFIG.PALLET_STUN_RANGE && this.killer.stunTimer <= 0) {
+      this.killer.stunTimer = GAME_CONFIG.PALLET_STUN_DURATION;
+      this.killer.attackLungeTimer = 0;
+      this.killer.actionLockTimer = 0;
+      this.killer.actionLockKind = 'none';
+      this.killer.actionLockTargetId = null;
+      this.killer.bloodlustTier = 0;
+      this.killer.chaseDuration = 0;
+      this.palletStuns += 1;
+
+      // Push Killer cleanly out along the Pallet's open lane normal (never into flanking crates/walls!)
+      const laneNormal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), pal.rotationY);
+      const relX = this.killer.position.x - pal.position.x;
+      const relZ = this.killer.position.z - pal.position.z;
+      const side = relX * laneNormal.x + relZ * laneNormal.z >= 0 ? 1 : -1;
+      this.killer.position.x = pal.position.x + laneNormal.x * side * 1.55;
+      this.killer.position.z = pal.position.z + laneNormal.z * side * 1.55;
+      this.collision.resolveMovement(this.killer.position, GAME_CONFIG.KILLER_RADIUS, GAME_CONFIG.KILLER_HEIGHT);
+      this.vfx.spawnWoodSplinters(pal.position.x, 0.9, pal.position.z, 10);
+
+      // PALLET SAVE if Killer was carrying a Survivor!
+      if (this.killer.carryingSurvivorId) {
+        const saved = this.survivors.find((s) => s.id === this.killer.carryingSurvivorId);
+        if (saved) {
+          saved.carriedByKiller = false;
+          saved.health = 'injured';
+          saved.position.y = 0;
+          this.collision.resolveMovement(saved.position, GAME_CONFIG.SURVIVOR_RADIUS, GAME_CONFIG.SURVIVOR_HEIGHT);
+          saved.hitSpeedBoostTimer = 1.5;
+          if (dropper.id === this.localActor.id) {
+            this.awardBP('altruism', 1000, 'Pallet Save ช่วยเพื่อน!');
+          }
+          this.onToast(`⚡ PALLET SAVE! ${dropper.name} ทุบ Pallet ช่วย ${saved.name} หลุดจาก Killer!`, 3.2);
+        }
+        this.killer.carryingSurvivorId = null;
+      } else {
+        if (dropper.id === this.localActor.id) {
+          this.awardBP('boldness', 1000, 'Pallet Stun!');
+        }
+        this.onToast(`💥 PALLET STUN! ${dropper.name} ทำ Killer มึนงง`, 2.4);
+      }
+
+      if (dropper.id === this.localActor.id) {
+        this.recordTutorialProgress('drop_pallet', 1);
+      }
+      this.audio.playPalletSlam(true, { x: pal.position.x, y: 0.9, z: pal.position.z });
+    } else {
+      if (dropper.id === this.localActor.id) {
+        this.awardBP('boldness', 200, 'ทิ้ง Pallet ขวางทาง');
+        this.recordTutorialProgress('drop_pallet', 1);
+      }
+      this.audio.playPalletSlam(false, { x: pal.position.x, y: 0.7, z: pal.position.z });
+    }
+
+    this.emitLoudNoise(pal.position.x, 1.2, pal.position.z, 'ทิ้ง Pallet', false);
+  }
+
+  private startVaultAcross(
+    actor: CharacterActor,
+    obstaclePos: THREE.Vector3,
+    obstacleRotY: number,
+    fast: boolean,
+    obstacleId: string,
+  ): void {
+    const normal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), obstacleRotY);
+    const relX = actor.position.x - obstaclePos.x;
+    const relZ = actor.position.z - obstaclePos.z;
+    const side = relX * normal.x + relZ * normal.z >= 0 ? 1 : -1;
+
+    const startPos = actor.position.clone();
+    const endPos = obstaclePos.clone().addScaledVector(normal, -side * 1.15);
+    endPos.y = 0;
+
+    const duration =
+      actor.role === 'killer'
+        ? GAME_CONFIG.VAULT_KILLER_DURATION
+        : fast
+          ? GAME_CONFIG.VAULT_FAST_DURATION
+          : GAME_CONFIG.VAULT_SLOW_DURATION;
+
+    actor.facingYaw = Math.atan2(endPos.x - startPos.x, endPos.z - startPos.z);
+    actor.vaultMotion = {
+      startPos,
+      endPos,
+      elapsed: 0,
+      duration,
+      windowId: obstacleId,
+    };
+    this.audio.playVaultScuff(fast, { x: obstaclePos.x, y: 1.0, z: obstaclePos.z });
+
+    if (actor.role === 'survivor' && actor.id === this.localActor.id) {
+      if (obstacleId.startsWith('window_')) {
+        this.recordTutorialProgress('vault_window', 1);
+      }
+      if (fast) {
+        this.awardBP('boldness', 150, 'Fast Vault กระโดดเร็ว');
+      }
+    }
+
+    // Survivor Perk: Lithe grants 150% speed for 3s after Fast Vault when not Exhausted!
+    if (actor.role === 'survivor' && fast && actor.hasPerk('lithe') && actor.exhaustedTimer <= 0) {
+      actor.sprintBoostTimer = 3.0;
+      actor.exhaustedTimer = this.getExhaustedDuration('lithe');
+      if (actor.id === this.localActor.id) {
+        this.audio.playSprintBurstWhoosh();
+        this.recordTutorialProgress('use_item_or_perk', 1);
+        this.onToast('💨 LITHE! ความเร็ว 150% หลังกระโดดข้ามสิ่งกีดขวาง 3 วิ', 2.0);
+      }
+    }
+  }
+
+  private applyKillerIntent(dt: number, killer: CharacterActor, intent: BotIntent, isLocal: boolean): void {
+    if (killer.stunTimer > 0) {
+      killer.velocity.set(0, 0, 0);
+      killer.speed = 0;
+      killer.chainsawSprinting = false;
+      killer.chainsawCharge = 0;
+      killer.hatchetWinding = false;
+      killer.hatchetWindup = 0;
+      killer.trapPlaceProgress = 0;
+      killer.setAnimState('stun');
+      if (isLocal) {
+        this.localActiveAction = {
+          label: 'มึนงง (Stunned)',
+          progress: 1 - killer.stunTimer / GAME_CONFIG.PALLET_STUN_DURATION,
+        };
+      }
+      return;
+    }
+
+    if (killer.chainsawBumpTimer > 0) {
+      killer.velocity.set(0, 0, 0);
+      killer.speed = 0;
+      killer.setAnimState('stun');
+      if (isLocal) {
+        this.localActiveAction = {
+          label: '💥 เลื่อยยนต์ชนสิ่งกีดขวาง! (Chainsaw Bump)',
+          progress: 1 - killer.chainsawBumpTimer / 2.0,
+        };
+      }
+      return;
+    }
+
+    if (killer.actionLockTimer > 0) {
+      killer.velocity.set(0, 0, 0);
+      killer.speed = 0;
+      const labelMap: Record<CharacterActor['actionLockKind'], string> = {
+        none: '',
+        pickup: 'กำลังอุ้ม Survivor...',
+        kick_gen: 'กำลังเตะทำลาย Generator...',
+        break_pallet: 'กำลังพัง Pallet...',
+        hook: 'กำลังแขวน Survivor บนตะขอ...',
+        unhook: '',
+        locker: 'กำลังตรวจตู้ Locker...',
+        reload_hatchets: '🪓 กำลังเติมขวานขว้าง (5/5)...',
+        pickup_trap: '🪤 กำลังเก็บกับดักหมี...',
+        grab_trapped: '🪤 กำลังดึง Survivor ออกจากกับดักหมี...',
+      };
+      const lockProgress = Math.max(0, Math.min(1, 1 - killer.actionLockTimer / Math.max(0.1, killer.actionLockTotalDuration)));
+      if (isLocal && labelMap[killer.actionLockKind]) {
+        this.localActiveAction = { label: labelMap[killer.actionLockKind], progress: lockProgress };
+      }
+      if (killer.actionLockKind === 'kick_gen' || killer.actionLockKind === 'break_pallet') {
+        killer.setAnimState('kick');
+      } else if (killer.actionLockKind === 'pickup' || killer.actionLockKind === 'grab_trapped') {
+        killer.setAnimState('pickup');
+      } else if (killer.actionLockKind === 'hook') {
+        killer.setAnimState('hook_place');
+      } else {
+        killer.setAnimState('power_charge');
+      }
+      return;
+    }
+
+    if (killer.vaultMotion) return;
+
+    // 0. PHASE 6: UNIQUE KILLER POWERS (Active when NOT carrying a Survivor!)
+    let powerSpeedOverride: number | null = null;
+    let powerBlocksAttack = false;
+    const distToLocal = Math.hypot(
+      killer.position.x - this.localActor.position.x,
+      killer.position.z - this.localActor.position.z,
+    );
+    const killerAudioAtten = isLocal ? 1 : Math.max(0.08, 1 - distToLocal / 34);
+
+    if (!killer.carryingSurvivorId) {
+      // === 1. THE TRAPPER: Hold Right-Click / F to Set Armed Bear Trap ===
+      if (killer.killerId === 'trapper') {
+        if (intent.useItem && killer.trapsCarried > 0 && killer.attackLungeTimer <= 0) {
+          killer.trapPlaceProgress = Math.min(1, killer.trapPlaceProgress + dt / 1.6);
+          killer.velocity.set(0, 0, 0);
+          killer.speed = 0;
+          killer.stance = 'idle';
+          killer.setAnimState('power_charge');
+          if (isLocal) {
+            killer.facingYaw = killer.yaw + Math.PI;
+            this.localActiveAction = {
+              label: `🪤 กำลังวางกับดักหมี (Bear Trap) — เหลือ ${killer.trapsCarried}`,
+              progress: killer.trapPlaceProgress,
+            };
+          }
+          if (killer.trapPlaceProgress >= 1) {
+            killer.trapPlaceProgress = 0;
+            const carriedTrap = this.bearTraps.find((t) => t.state === 'carried');
+            if (carriedTrap) {
+              const fwdX = Math.sin(killer.facingYaw);
+              const fwdZ = Math.cos(killer.facingYaw);
+              const rawX = killer.position.x + fwdX * 0.9;
+              const rawZ = killer.position.z + fwdZ * 0.9;
+              const snapped = this.nav.snapToWalkable(rawX, rawZ, true);
+              carriedTrap.position.set(snapped.x, 0, snapped.z);
+              carriedTrap.mesh.position.set(snapped.x, 0, snapped.z);
+              carriedTrap.mesh.visible = true;
+              carriedTrap.state = 'armed';
+              carriedTrap.disarmProgress = 0;
+              carriedTrap.escapeProgress = 0;
+              killer.trapsCarried = Math.max(0, killer.trapsCarried - 1);
+              this.audio.playBearTrapSet(killerAudioAtten, { x: snapped.x, y: 0.25, z: snapped.z });
+              if (isLocal) {
+                this.awardBP('deviousness', 100, 'วางกับดักหมี (Bear Trap)');
+                this.recordTutorialProgress('use_killer_power', 1);
+                this.onToast(`🪤 วางกับดักหมีพร้อมใช้งานแล้ว! (เหลือในมือ ${killer.trapsCarried}/2)`, 2.0);
+              }
+            }
+          }
+          return;
+        }
+        killer.trapPlaceProgress = Math.max(0, killer.trapPlaceProgress - dt * 2.5);
+      }
+
+      // === 2. THE WRAITH: Hold Right-Click / F to Ring Wailing Bell (Cloak / Uncloak) ===
+      if (killer.killerId === 'wraith') {
+        if (intent.useItem && killer.attackLungeTimer <= 0) {
+          const want = killer.isCloaked ? 'uncloak' : 'cloak';
+          if (killer.cloakChannelTarget !== want) {
+            killer.cloakChannelTarget = want;
+            killer.cloakChannelProgress = 0;
+            this.audio.playWailingBell(
+              want === 'uncloak',
+              Math.max(0.2, 1 - distToLocal / 38),
+              isLocal ? null : { x: killer.position.x, y: 1.6, z: killer.position.z },
+            );
+            this.vfx.spawnCloakSmoke(killer.position.x, 0.35, killer.position.z, want === 'uncloak', 8);
+          }
+          const duration = want === 'cloak' ? 1.2 : 2.1;
+          killer.cloakChannelProgress = Math.min(1, killer.cloakChannelProgress + dt / duration);
+          powerSpeedOverride = 2.25;
+          powerBlocksAttack = true;
+          this.cloakSmokeTimer -= dt;
+          if (this.cloakSmokeTimer <= 0) {
+            this.cloakSmokeTimer = 0.14;
+            this.vfx.spawnCloakSmoke(killer.position.x, 0.25, killer.position.z, want === 'uncloak', 4);
+          }
+
+          if (isLocal) {
+            this.localActiveAction = {
+              label: want === 'cloak' ? '🔔 กำลังสั่นระฆังเข้าสู่สถานะล่องหน (Cloaking)...' : '🔔 กำลังสั่นระฆังปรากฏตัว (Uncloaking)...',
+              progress: killer.cloakChannelProgress,
+            };
+          }
+
+          if (killer.cloakChannelProgress >= 1) {
+            killer.isCloaked = want === 'cloak';
+            killer.cloakChannelProgress = 0;
+            killer.cloakChannelTarget = null;
+            if (isLocal) {
+              this.recordTutorialProgress('use_killer_power', 1);
+            }
+            if (!killer.isCloaked) {
+              killer.uncloakBoostTimer = 1.25;
+              if (isLocal) {
+                this.awardBP('deviousness', 150, 'Wailing Bell ปรากฏตัว');
+                this.onToast('🔔 ปรากฏตัวแล้ว! รับสปีดพุ่งโจมตีชั่วคราว (6.4 m/s)!', 2.0);
+              }
+            } else if (isLocal) {
+              this.awardBP('deviousness', 100, 'Wailing Bell ล่องหน');
+              this.onToast('👻 ล่องหนแล้ว (Cloaked) — ความเร็ว 6.0 m/s, ไร้ Terror Radius และ Red Stain!', 2.2);
+            }
+          }
+        } else {
+          killer.cloakChannelProgress = 0;
+          killer.cloakChannelTarget = null;
+        }
+
+        if (killer.isCloaked) {
+          powerBlocksAttack = true;
+          if (powerSpeedOverride === null) powerSpeedOverride = 6.0;
+          if (!isLocal) {
+            this.cloakSmokeTimer -= dt;
+            if (this.cloakSmokeTimer <= 0) {
+              this.cloakSmokeTimer = 0.28;
+              this.vfx.spawnCloakSmoke(killer.position.x, 0.2, killer.position.z, false, 2);
+            }
+          }
+        } else if (killer.uncloakBoostTimer > 0 && powerSpeedOverride === null) {
+          powerSpeedOverride = 6.4;
+        }
+
+        // Smooth Wraith translucent shimmer opacity!
+        let targetOpacity = killer.isCloaked ? 0.14 : 1.0;
+        if (killer.cloakChannelTarget === 'cloak') {
+          targetOpacity = 1.0 - killer.cloakChannelProgress * 0.86;
+        } else if (killer.cloakChannelTarget === 'uncloak') {
+          targetOpacity = 0.14 + killer.cloakChannelProgress * 0.86;
+        }
+        killer.setCloakOpacity(targetOpacity);
+      }
+
+      // === 3. THE HUNTRESS: Hold Right-Click / F to Wind Up & Release to Throw Hunting Hatchet ===
+      if (killer.killerId === 'huntress') {
+        if (intent.useItem && killer.hatchets > 0 && killer.hatchetCooldown <= 0 && killer.attackLungeTimer <= 0) {
+          killer.hatchetWinding = true;
+          killer.hatchetWindup = Math.min(1, killer.hatchetWindup + dt / 1.35);
+          powerSpeedOverride = 3.08;
+          powerBlocksAttack = true;
+          if (killer.hatchetWindup >= 0.98 && !this.hatchetWindupChimed) {
+            this.hatchetWindupChimed = true;
+            if (isLocal) this.audio.playHatchetWindupReady();
+          }
+          if (isLocal) {
+            this.localActiveAction = {
+              label:
+                killer.hatchetWindup >= 0.96
+                  ? `🪓 ขวานชาร์จเต็มแรง! ปล่อยเพื่อขว้าง (เหลือ ${killer.hatchets}/${killer.hatchetMax})`
+                  : `🪓 กำลังง้างขวานขว้าง (เหลือ ${killer.hatchets}/${killer.hatchetMax})...`,
+              progress: killer.hatchetWindup,
+            };
+          }
+        } else if (killer.hatchetWinding) {
+          if (killer.hatchetWindup >= 0.38 && killer.hatchets > 0) {
+            this.spawnHuntressHatchet(killer, killer.hatchetWindup, isLocal, intent);
+            killer.hatchets = Math.max(0, killer.hatchets - 1);
+            killer.hatchetCooldown = 0.85;
+            this.audio.playHatchetThrow(killerAudioAtten, isLocal ? null : { x: killer.position.x, y: 1.6, z: killer.position.z });
+            if (isLocal) {
+              this.camFeel.triggerHatchetRecoil();
+              this.recordTutorialProgress('use_killer_power', 1);
+            }
+            if (isLocal && killer.hatchets === 0) {
+              this.onToast('🪓 ขวานหมดแล้ว! เดินไปที่ตู้ Locker (ออร่าสีฟ้า) แล้วกด [E] เพื่อเติมขวาน', 2.8);
+            }
+          }
+          killer.hatchetWinding = false;
+          killer.hatchetWindup = 0;
+          this.hatchetWindupChimed = false;
+        }
+      }
+
+      // === 4. THE HILLBILLY: Hold Right-Click / F to Rev Chainsaw -> High-Speed Insta-Down Sprint + Overdrive! ===
+      if (killer.killerId === 'hillbilly') {
+        if (killer.chainsawSprinting) {
+          if (!intent.useItem) {
+            // Smooth chainsaw sprint cancel
+            killer.chainsawSprinting = false;
+            killer.chainsawCharge = 0;
+            killer.attackCooldownTimer = 0.8;
+          } else {
+            const isOverdrive = killer.overdriveTimer > 0;
+            const sprintSpeed = isOverdrive ? 11.0 : 9.2;
+            const desiredYaw = isLocal
+              ? killer.yaw + Math.PI
+              : Math.hypot(intent.moveX, intent.moveZ) > 0.05
+                ? Math.atan2(intent.moveX, intent.moveZ)
+                : killer.chainsawYaw;
+
+            // Authentic Chainsaw steering inertia (limited turning arc!)
+            let yawDiff = desiredYaw - killer.chainsawYaw;
+            while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+            while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+            const maxTurn = 1.95 * dt;
+            killer.chainsawYaw += Math.max(-maxTurn, Math.min(maxTurn, yawDiff));
+            killer.facingYaw = killer.chainsawYaw;
+
+            const stepX = Math.sin(killer.chainsawYaw) * sprintSpeed * dt;
+            const stepZ = Math.cos(killer.chainsawYaw) * sprintSpeed * dt;
+            const targetX = killer.position.x + stepX;
+            const targetZ = killer.position.z + stepZ;
+
+            killer.position.x = targetX;
+            killer.position.z = targetZ;
+            this.collision.resolveMovement(killer.position, GAME_CONFIG.KILLER_RADIUS, GAME_CONFIG.KILLER_HEIGHT);
+            killer.speed = sprintSpeed;
+            killer.stance = 'sprint';
+            killer.setAnimState('power_sprint');
+            this.audio.playChainsawPulse(
+              1.0,
+              isOverdrive,
+              killerAudioAtten,
+              isLocal ? null : { x: killer.position.x, y: 1.3, z: killer.position.z },
+            );
+
+            if (!isOverdrive) {
+              killer.overdriveCharge = Math.min(1, killer.overdriveCharge + dt * 0.14);
+              if (killer.overdriveCharge >= 1) {
+                killer.overdriveTimer = 20;
+                this.audio.playOverdriveActivate();
+                if (isLocal) {
+                  this.onToast('🔥 OVERDRIVE! เลื่อยยนต์ชาร์จเร็วขึ้น 20% และพุ่งเร็ว 11.0 m/s นาน 20 วินาที!', 3.2);
+                }
+              }
+            }
+
+            if (isLocal) {
+              this.localActiveAction = {
+                label: isOverdrive ? '🔥⛓️ OVERDRIVE CHAINSAW SPRINT (11.0 m/s)!' : '⛓️ CHAINSAW SPRINT (9.2 m/s) — ฟันทีเดียวล้ม!',
+                progress: 1,
+              };
+            }
+
+            // A. Check Insta-Down Impact against Survivors!
+            for (const surv of this.survivors) {
+              if (surv.health !== 'healthy' && surv.health !== 'injured') continue;
+              if (surv.insideLockerId) continue;
+              const dS = Math.hypot(surv.position.x - killer.position.x, surv.position.z - killer.position.z);
+              if (dS <= 1.32) {
+                killer.chainsawSprinting = false;
+                killer.chainsawCharge = 0;
+                killer.attackHitLanded = true;
+                killer.attackCooldownTimer = 2.0;
+                surv.triggerHitFlinch();
+                killer.bloodlustTier = 0;
+                killer.chaseDuration = 0;
+                this.audio.playWeaponSlash(true, { x: surv.position.x, y: 1.2, z: surv.position.z });
+                this.vfx.spawnBloodPool(surv.position.x, surv.position.z);
+                this.vfx.spawnBloodSpray(surv.position.x, 1.15, surv.position.z, 22);
+
+                if (surv.enduranceTimer > 0 && surv.health === 'injured') {
+                  surv.enduranceTimer = 0;
+                  surv.hitSpeedBoostTimer = GAME_CONFIG.SURVIVOR_HIT_BOOST_DURATION;
+                  this.audio.playDeadHardShield();
+                  this.onToast(`🛡️ ENDURANCE! ${surv.name} รอดจากเลื่อยยนต์หวุดหวิด!`, 2.6);
+                } else {
+                  surv.health = 'dying';
+                  surv.recoverProgress = 0;
+                  surv.healProgress = 0;
+                  surv.selfHealProgress = 0;
+                  this.audio.playSurvivorScream(1, { x: surv.position.x, y: 1.4, z: surv.position.z }, false);
+                  if (isLocal) {
+                    this.awardBP('deviousness', 850, 'Chainsaw Insta-Down!');
+                    this.recordTutorialProgress('hit_survivor', 1);
+                  }
+                  if (this.corruptRemaining > 0) this.unblockCorruptGenerators();
+                  this.onToast(`⛓️💥 CHAINSAW INSTA-DOWN! ${surv.name} ถูกเลื่อยยนต์ฟันล้มทันที!`, 3.0);
+                }
+                return;
+              }
+            }
+
+            // B. Check Insta-Shred Impact against Dropped Pallets!
+            for (const pal of this.map.pallets) {
+              if (pal.state !== 'dropped') continue;
+              const dP = Math.hypot(pal.position.x - killer.position.x, pal.position.z - killer.position.z);
+              if (dP <= 1.55) {
+                pal.state = 'broken';
+                pal.plankGroup.visible = false;
+                if (pal.colliderId) this.collision.setBoxEnabled(pal.colliderId, false);
+                killer.chainsawSprinting = false;
+                killer.chainsawCharge = 0;
+                killer.attackCooldownTimer = 0.85;
+                this.vfx.spawnWoodSplinters(pal.position.x, 0.75, pal.position.z, 22);
+                this.audio.playPalletSlam(true, { x: pal.position.x, y: 0.8, z: pal.position.z });
+                if (isLocal) {
+                  this.awardBP('deviousness', 250, 'เลื่อยยนต์ตัด Pallet');
+                  this.recordTutorialProgress('pressure_object', 1);
+                }
+                this.onToast(`⛓️💥 เลื่อยยนต์ตัดทำลาย ${pal.labelTh} ขาดกระจุยทันที!`, 2.2);
+                return;
+              }
+            }
+
+            // C. Check Solid Wall / Tree Bump (framerate-independent for 60/120/144Hz monitors!)
+            const stepDist = sprintSpeed * dt;
+            const pushback = Math.hypot(killer.position.x - targetX, killer.position.z - targetZ);
+            if (pushback > Math.max(0.015, stepDist * 0.42)) {
+              killer.chainsawSprinting = false;
+              killer.chainsawCharge = 0;
+              killer.chainsawBumpTimer = 2.0;
+              this.audio.playChainsawBump({ x: killer.position.x, y: 1.3, z: killer.position.z });
+              if (isLocal) {
+                this.onToast('💥 เลื่อยยนต์กระแทกสิ่งกีดขวาง! ติดสถานะชะงัก 2 วินาที', 2.0);
+              }
+            }
+            return;
+          }
+        } else if (intent.useItem && killer.attackCooldownTimer <= 0 && killer.attackLungeTimer <= 0) {
+          const isOverdrive = killer.overdriveTimer > 0;
+          const revTime = isOverdrive ? 1.44 : 1.8;
+          killer.chainsawCharge = Math.min(1, killer.chainsawCharge + dt / revTime);
+          powerSpeedOverride = 3.45;
+          powerBlocksAttack = true;
+          this.audio.playChainsawPulse(
+            killer.chainsawCharge,
+            isOverdrive,
+            killerAudioAtten,
+            isLocal ? null : { x: killer.position.x, y: 1.3, z: killer.position.z },
+          );
+
+          if (!isOverdrive) {
+            killer.overdriveCharge = Math.min(1, killer.overdriveCharge + dt * 0.16);
+            if (killer.overdriveCharge >= 1) {
+              killer.overdriveTimer = 20;
+              this.audio.playOverdriveActivate();
+              if (isLocal) {
+                this.onToast('🔥 OVERDRIVE ACTIVATED! เลื่อยยนต์ชาร์จเร็วขึ้น 20% และพุ่ง 11.0 m/s!', 3.0);
+              }
+            }
+          }
+
+          if (isLocal) {
+            this.localActiveAction = {
+              label: isOverdrive ? '🔥⛓️ กำลังเร่งเครื่อง Overdrive Chainsaw...' : '⛓️ กำลังเร่งเครื่องเลื่อยยนต์ (Chainsaw Rev)...',
+              progress: killer.chainsawCharge,
+            };
+          }
+
+          if (killer.chainsawCharge >= 1) {
+            killer.chainsawSprinting = true;
+            if (isLocal) {
+              this.recordTutorialProgress('use_killer_power', 1);
+            }
+            killer.chainsawYaw = isLocal
+              ? killer.yaw + Math.PI
+              : Math.hypot(intent.moveX, intent.moveZ) > 0.05
+                ? Math.atan2(intent.moveX, intent.moveZ)
+                : killer.facingYaw;
+            return;
+          }
+        } else {
+          killer.chainsawCharge = Math.max(0, killer.chainsawCharge - dt * 1.4);
+        }
+      }
+    }
+
+    // 1. Killer Bot context interact & active Window Vaulting during Chase
+    if (!isLocal && intent.secondary && !killer.carryingSurvivorId) {
+      for (const win of this.map.windows) {
+        if (Math.hypot(killer.position.x - win.position.x, killer.position.z - win.position.z) <= 1.85) {
+          this.startVaultAcross(killer, win.position, win.rotationY, false, win.id);
+          return;
+        }
+      }
+    }
+
+    if (!isLocal && intent.interact) {
+      if (this.tryKillerContextAction(killer)) return;
+    }
+
+    // 2. Killer Basic Attack / Lunge (disabled while Cloaked or charging power!)
+    if (!powerBlocksAttack && intent.attack && killer.attackCooldownTimer <= 0 && killer.attackLungeTimer <= 0) {
+      if (!isLocal && Math.hypot(intent.moveX, intent.moveZ) > 0.05) {
+        // Snap Killer Bot's facing directly toward target before lunging!
+        killer.facingYaw = Math.atan2(intent.moveX, intent.moveZ);
+      } else if (isLocal) {
+        killer.facingYaw = killer.yaw + Math.PI;
+      }
+      killer.attackHitLanded = false;
+      killer.velocity.set(0, 0, 0);
+      killer.attackLungeTimer = GAME_CONFIG.ATTACK_LUNGE_DURATION;
+      killer.setAnimState('attack');
+      this.audio.playWeaponSlash(false, isLocal ? null : { x: killer.position.x, y: 1.4, z: killer.position.z });
+      return;
+    }
+
+    // 3. Killer Movement with Per-Killer Base Speed, Weighty Inertia, Carry penalty & Bloodlust!
+    const isMoving = Math.hypot(intent.moveX, intent.moveZ) > 0.05;
+    const killerBase = KILLER_BY_ID[killer.killerId].baseSpeed;
+    const bloodlustBonus =
+      killer.carryingSurvivorId || killer.isCloaked ? 0 : killer.bloodlustTier * GAME_CONFIG.BLOODLUST_BONUS_PER_TIER;
+    const baseSpeed =
+      powerSpeedOverride !== null
+        ? powerSpeedOverride
+        : killer.carryingSurvivorId
+          ? GAME_CONFIG.KILLER_CARRY_SPEED
+          : killerBase + bloodlustBonus;
+    const wipeSlow = killer.attackCooldownTimer > 0 ? 0.52 : 1.0;
+    const targetSpeed = isMoving ? baseSpeed * wipeSlow : 0;
+
+    killer.stepVelocityInertia(isMoving ? intent.moveX * targetSpeed : 0, isMoving ? intent.moveZ * targetSpeed : 0, dt, 16, 20);
+    const speed = Math.hypot(killer.velocity.x, killer.velocity.z);
+    const effectivelyMoving = speed > 0.12;
+
+    killer.speed = speed;
+    killer.stance = effectivelyMoving ? 'sprint' : 'idle';
+
+    if (isLocal) {
+      killer.facingYaw = killer.yaw + Math.PI;
+    } else if (effectivelyMoving) {
+      killer.facingYaw = this.lerpAngle(killer.facingYaw, Math.atan2(killer.velocity.x, killer.velocity.z), Math.min(1, dt * 11));
+    }
+
+    if (speed > 0.04) {
+      killer.position.x += killer.velocity.x * dt;
+      killer.position.z += killer.velocity.z * dt;
+      this.collision.resolveMovement(killer.position, GAME_CONFIG.KILLER_RADIUS, GAME_CONFIG.KILLER_HEIGHT);
+
+      killer.footstepAccum += dt;
+      if (killer.footstepAccum >= 0.5) {
+        killer.footstepAccum = 0;
+        const distToLocal = Math.hypot(
+          killer.position.x - this.localActor.position.x,
+          killer.position.z - this.localActor.position.z,
+        );
+        const atten = isLocal ? 1 : Math.max(0, 1 - distToLocal / 22);
+        this.audio.playFootstep(
+          'killer',
+          true,
+          false,
+          atten,
+          isLocal ? null : { x: killer.position.x, y: 0.1, z: killer.position.z },
+        );
+      }
+    }
+
+    if (killer.attackLungeTimer > 0) killer.setAnimState('attack');
+    else if (killer.carryingSurvivorId) killer.setAnimState('carry');
+    else if (killer.cloakChannelTarget !== null || killer.hatchetWinding || killer.chainsawCharge > 0.05) {
+      killer.setAnimState('power_charge');
+    } else if (killer.uncloakBoostTimer > 0 && effectivelyMoving) {
+      killer.setAnimState('power_sprint');
+    } else killer.setAnimState(effectivelyMoving ? 'walk' : 'idle');
+  }
+
+  private tryKillerContextAction(killer: CharacterActor): boolean {
+    if (killer.isBusy()) return false;
+
+    // Wraith cannot pick up, hook, grab, or interact while fully Cloaked (only window vaulting allowed)
+    if (killer.isCloaked) {
+      for (const win of this.map.windows) {
+        const d = Math.hypot(killer.position.x - win.position.x, killer.position.z - win.position.z);
+        if (d <= 1.75) {
+          this.startVaultAcross(killer, win.position, win.rotationY, false, win.id);
+          return true;
+        }
+      }
+      if (killer.id === this.localActor.id) {
+        this.onToast('🔔 ต้องสั่นระฆังปรากฏตัว (Uncloak) ก่อนจึงจะอุ้ม/โต้ตอบได้', 1.8);
+      }
+      return false;
+    }
+
+    // 1. If carrying Survivor -> Hook on nearest ready Hook!
+    if (killer.carryingSurvivorId) {
+      for (const hook of this.map.hooks) {
+        if (hook.state !== 'ready') continue;
+        const d = Math.hypot(killer.position.x - hook.position.x, killer.position.z - hook.position.z);
+        if (d <= 2.35) {
+          killer.startActionLock('hook', hook.id, 0.85);
+          killer.facingYaw = Math.atan2(hook.position.x - killer.position.x, hook.position.z - killer.position.z);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // 1.5. Close Open Hatch (powers Exit Gates & starts Endgame Collapse!)
+    if (!killer.carryingSurvivorId && this.activeHatch && this.activeHatch.state === 'open') {
+      const dHatch = Math.hypot(
+        killer.position.x - this.activeHatch.position.x,
+        killer.position.z - this.activeHatch.position.z,
+      );
+      if (dHatch <= GAME_CONFIG.HATCH_INTERACT_RANGE + 0.15) {
+        this.closeHatchByKiller();
+        return true;
+      }
+    }
+
+    // 1.7. The Trapper: Grab Trapped Survivor directly onto shoulder!
+    if (killer.killerId === 'trapper') {
+      for (const surv of this.survivors) {
+        if (!surv.trappedInId) continue;
+        const d = Math.hypot(killer.position.x - surv.position.x, killer.position.z - surv.position.z);
+        if (d <= 2.2) {
+          killer.startActionLock('grab_trapped', surv.id, 0.95);
+          killer.facingYaw = Math.atan2(surv.position.x - killer.position.x, surv.position.z - killer.position.z);
+          return true;
+        }
+      }
+    }
+
+    // 2. Pick up nearest Dying Survivor
+    for (const surv of this.survivors) {
+      if (surv.health !== 'dying' || surv.carriedByKiller) continue;
+      const d = Math.hypot(killer.position.x - surv.position.x, killer.position.z - surv.position.z);
+      if (d <= 2.05) {
+        killer.startActionLock('pickup', surv.id, GAME_CONFIG.PICKUP_DURATION);
+        killer.facingYaw = Math.atan2(surv.position.x - killer.position.x, surv.position.z - killer.position.z);
+        return true;
+      }
+    }
+
+    // 3. Break dropped Pallet
+    for (const pal of this.map.pallets) {
+      if (pal.state !== 'dropped') continue;
+      const d = Math.hypot(killer.position.x - pal.position.x, killer.position.z - pal.position.z);
+      if (d <= 2.25) {
+        killer.startActionLock('break_pallet', pal.id, GAME_CONFIG.PALLET_BREAK_DURATION);
+        killer.facingYaw = Math.atan2(pal.position.x - killer.position.x, pal.position.z - killer.position.z);
+        return true;
+      }
+    }
+
+    // 4. Kick progressing incomplete Generator
+    for (const gen of this.map.generators) {
+      if (gen.state !== 'incomplete' || gen.progress <= 0.02 || gen.regressing) continue;
+      const d = Math.hypot(killer.position.x - gen.position.x, killer.position.z - gen.position.z);
+      if (d <= 2.35) {
+        killer.startActionLock('kick_gen', gen.id, GAME_CONFIG.GENERATOR_KICK_DURATION);
+        killer.facingYaw = Math.atan2(gen.position.x - killer.position.x, gen.position.z - killer.position.z);
+        return true;
+      }
+    }
+
+    // 5. Vault open Window slowly
+    for (const win of this.map.windows) {
+      const d = Math.hypot(killer.position.x - win.position.x, killer.position.z - win.position.z);
+      if (d <= 1.75) {
+        this.startVaultAcross(killer, win.position, win.rotationY, false, win.id);
+        return true;
+      }
+    }
+
+    // 6. Search Locker & Grab hiding Survivor (OR Reload Huntress Hatchets!)
+    for (const lock of this.map.lockers) {
+      const d = Math.hypot(killer.position.x - lock.position.x, killer.position.z - lock.position.z);
+      if (d <= 1.95) {
+        if (!this.collision.hasVisionLineOfSight(killer.position.x, killer.position.z, lock.position.x, lock.position.z)) {
+          continue;
+        }
+        killer.facingYaw = Math.atan2(lock.position.x - killer.position.x, lock.position.z - killer.position.z);
+        lock.doorAnimTimer = 0.9;
+        this.audio.playVaultScuff(true, { x: lock.position.x, y: 1.0, z: lock.position.z });
+        if (lock.state === 'occupied' && lock.occupantId) {
+          const hiding = this.survivors.find((s) => s.id === lock.occupantId);
+          lock.state = 'empty';
+          lock.occupantId = null;
+          if (hiding) {
+            hiding.insideLockerId = null;
+            hiding.health = 'dying';
+            hiding.selfHealProgress = 0;
+            hiding.healProgress = 0;
+            hiding.carriedByKiller = true;
+            hiding.wiggleProgress = 0;
+            killer.carryingSurvivorId = hiding.id;
+            if (this.corruptRemaining > 0) this.unblockCorruptGenerators();
+            this.audio.playSurvivorScream(1, { x: lock.position.x, y: 1.4, z: lock.position.z }, false);
+            if (killer.id === this.localActor.id) {
+              this.awardBP('hunter', 600, 'จับเหยื่อในตู้ Locker (Grab)');
+            }
+            this.onToast(`😱 Killer เปิดตู้จับ ${hiding.name} ออกมาอุ้มทันที!`, 3.0);
+          }
+        } else if (killer.killerId === 'huntress' && killer.hatchets < killer.hatchetMax) {
+          killer.startActionLock('reload_hatchets', lock.id, 1.9);
+          killer.facingYaw = Math.atan2(lock.position.x - killer.position.x, lock.position.z - killer.position.z);
+        }
+        return true;
+      }
+    }
+
+    // 7. The Trapper: Pick up disarmed Bear Trap (up to 2 carried)
+    if (killer.killerId === 'trapper' && killer.trapsCarried < 2) {
+      for (const trap of this.bearTraps) {
+        if (trap.state !== 'disarmed') continue;
+        const d = Math.hypot(killer.position.x - trap.position.x, killer.position.z - trap.position.z);
+        if (d <= 2.15) {
+          killer.startActionLock('pickup_trap', trap.id, 0.8);
+          killer.facingYaw = Math.atan2(trap.position.x - killer.position.x, trap.position.z - killer.position.z);
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  private spawnHuntressHatchet(
+    killer: CharacterActor,
+    windup: number,
+    isLocal: boolean,
+    intent: BotIntent,
+  ): void {
+    const speed = 22 + windup * 16; // 22..38 m/s!
+    const dir = new THREE.Vector3();
+    if (isLocal) {
+      this.camera.getWorldDirection(dir);
+    } else {
+      const aimYaw = Math.hypot(intent.moveX, intent.moveZ) > 0.05 ? Math.atan2(intent.moveX, intent.moveZ) : killer.facingYaw;
+      dir.set(Math.sin(aimYaw), 0.04, Math.cos(aimYaw)).normalize();
+    }
+
+    const origin = new THREE.Vector3(killer.position.x, 1.56, killer.position.z).addScaledVector(dir, 0.55);
+    const mesh = createHatchetProjectileModel();
+    mesh.position.copy(origin);
+    mesh.rotation.y = Math.atan2(dir.x, dir.z);
+    this.scene.add(mesh);
+
+    this.hatchets.push({
+      id: `hatchet_${this.nextHatchetId++}`,
+      position: origin,
+      velocity: dir.multiplyScalar(speed),
+      age: 0,
+      mesh,
+    });
+  }
+
+  private tryResolveKillerMeleeHit(killer: CharacterActor): boolean {
+    const fwdX = Math.sin(killer.facingYaw);
+    const fwdZ = Math.cos(killer.facingYaw);
+
+    for (const surv of this.survivors) {
+      if (surv.health !== 'healthy' && surv.health !== 'injured') continue;
+      if (surv.insideLockerId) continue;
+
+      const dx = surv.position.x - killer.position.x;
+      const dz = surv.position.z - killer.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > GAME_CONFIG.ATTACK_RANGE) continue;
+
+      const dot = (dx * fwdX + dz * fwdZ) / (dist || 1);
+      if (dot < 0.25 && dist > 1.1) continue;
+
+      // Prevent hitting Survivors through solid walls (still allows authentic window-reach hits!)
+      if (!this.collision.hasVisionLineOfSight(killer.position.x, killer.position.z, surv.position.x, surv.position.z)) {
+        continue;
+      }
+
+      // Hit confirmed!
+      surv.triggerHitFlinch();
+      const hitPos = { x: surv.position.x, y: 1.25, z: surv.position.z };
+      this.audio.playWeaponSlash(true, hitPos);
+      this.vfx.spawnBloodPool(surv.position.x, surv.position.z);
+      this.vfx.spawnBloodSpray(surv.position.x, 1.15, surv.position.z, 18);
+      killer.bloodlustTier = 0;
+      killer.chaseDuration = 0;
+
+      // Survivor Perk / Basekit Unhook Endurance Tanks the Hit!
+      if (surv.enduranceTimer > 0 && surv.health === 'injured') {
+        surv.enduranceTimer = 0;
+        surv.hitSpeedBoostTimer = GAME_CONFIG.SURVIVOR_HIT_BOOST_DURATION;
+        this.audio.playDeadHardShield();
+        this.onToast(`🛡️ ENDURANCE! ${surv.name} รับการฟันไว้ได้และพุ่งหนี!`, 2.6);
+        return true;
+      }
+
+      this.audio.playSurvivorScream(1, hitPos, false);
+
+      if (killer.id === this.localActor.id) {
+        this.recordTutorialProgress('hit_survivor', 1);
+        if (killer.killerId === 'wraith' && killer.uncloakBoostTimer > 0) {
+          this.awardBP('deviousness', 500, 'Surprise Attack หลังล่องหน!');
+        }
+      }
+
+      // Killer Perk: Sloppy Butcher (Tier I: 45s / II: 55s / III: 65s Mangled + Hemorrhage!)
+      if (killer.hasPerk('sloppy_butcher')) {
+        const sbTier = this.getPerkTier('sloppy_butcher');
+        surv.mangledTimer = sbTier === 3 ? 65 : sbTier === 2 ? 55 : 45;
+      }
+
+      if (surv.health === 'healthy') {
+        surv.health = 'injured';
+        surv.hitSpeedBoostTimer = GAME_CONFIG.SURVIVOR_HIT_BOOST_DURATION;
+        this.awardBP('brutality', 300, 'ฟันเหยื่อบาดเจ็บ (Hit)');
+        this.onToast(`🩸 ${surv.name} ถูกโจมตี! เข้าสู่สถานะบาดเจ็บ (Injured)`, 2.2);
+      } else {
+        surv.health = 'dying';
+        surv.recoverProgress = 0;
+        surv.healProgress = 0;
+        surv.selfHealProgress = 0;
+        this.awardBP('brutality', 500, 'ฟันเหยื่อล้มลง (Down)');
+        this.onToast(`💥 ${surv.name} ล้มลงแล้ว! (Dying State)`, 2.4);
+
+        // Unblock Corrupt Intervention immediately when first Survivor enters Dying!
+        if (this.corruptRemaining > 0) {
+          this.unblockCorruptGenerators();
+        }
+
+        // Killer Perk: Jolt (Tier I: 6% / II: 7% / III: 8% instant regression within 32m!)
+        if (killer.hasPerk('jolt')) {
+          const joltPct = this.getPerkTier('jolt') === 3 ? 0.08 : this.getPerkTier('jolt') === 2 ? 0.07 : 0.06;
+          let exploded = 0;
+          for (const gen of this.map.generators) {
+            if (gen.state !== 'incomplete') continue;
+            const dG = Math.hypot(gen.position.x - surv.position.x, gen.position.z - surv.position.z);
+            if (dG <= 32) {
+              gen.progress = Math.max(0, gen.progress - joltPct);
+              gen.regressing = true;
+              this.vfx.spawnGeneratorSparks(gen.position.x, 1.35, gen.position.z, 20, true);
+              this.emitLoudNoise(gen.position.x, 1.8, gen.position.z, 'Jolt ระเบิด Generator!', true);
+              exploded++;
+            }
+          }
+          if (exploded > 0) {
+            this.audio.playExplosion(0.75, { x: surv.position.x, y: 1.4, z: surv.position.z });
+            this.onToast(`💥 JOLT ทำงาน! Generator รอบข้าง ${exploded} เครื่องระเบิดและถดถอย (-${Math.round(joltPct * 100)}%)`, 2.8);
+          }
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private unblockCorruptGenerators(): void {
+    this.corruptRemaining = 0;
+    for (const g of this.map.generators) {
+      if (g.state === 'blocked') {
+        g.state = 'incomplete';
+        g.corruptTimer = 0;
+        if (g.corruptCage) g.corruptCage.visible = false;
+      }
+    }
+  }
+
+  private completeGenerator(gen: GeneratorEntity): void {
+    gen.state = 'completed';
+    gen.progress = 1;
+    gen.regressing = false;
+    this.gensCompleted += 1;
+
+    // Transform floodlights to bright industrial white-gold beacon!
+    gen.lampLight.color.setHex(0xfff0cc);
+    gen.lampLight.intensity = 4.6;
+    for (const b of gen.bulbMeshes) {
+      const m = b.material as THREE.MeshStandardMaterial;
+      m.emissive.setHex(0xffdf9e);
+      m.emissiveIntensity = 2.6;
+    }
+
+    this.vfx.spawnGeneratorSparks(gen.position.x, 1.4, gen.position.z, 26, true);
+    this.audio.playGeneratorComplete({ x: gen.position.x, y: 2.0, z: gen.position.z });
+    if (this.settings.playerRole === 'survivor') {
+      const distLocal = Math.hypot(this.localActor.position.x - gen.position.x, this.localActor.position.z - gen.position.z);
+      if (distLocal < 8) {
+        this.awardBP('objectives', 1250, 'ซ่อม Generator เสร็จสมบูรณ์!');
+      }
+    }
+    this.emitLoudNoise(gen.position.x, 3.8, gen.position.z, `ซ่อม ${gen.labelTh} สำเร็จ!`, true);
+
+    // Killer Perk: Bitter Murmur (Tier I: 4s/8s, II: 5s/10s, III: 6s/12s!)
+    if (this.killer.hasPerk('bitter_murmur')) {
+      this.bitterRevealIds.clear();
+      const allFiveDone = this.gensCompleted >= GAME_CONFIG.GENERATORS_REQUIRED;
+      for (const s of this.survivors) {
+        if (!s.isPlayableOnMap() || s.insideLockerId) continue;
+        const d = Math.hypot(s.position.x - gen.position.x, s.position.z - gen.position.z);
+        if (allFiveDone || d <= 16) {
+          this.bitterRevealIds.add(s.id);
+        }
+      }
+      if (this.bitterRevealIds.size > 0) {
+        const bmTier = this.getPerkTier('bitter_murmur');
+        const dur = allFiveDone ? (bmTier === 3 ? 12 : bmTier === 2 ? 10 : 8) : bmTier === 3 ? 6 : bmTier === 2 ? 5 : 4;
+        this.bitterMurmurTimer = dur;
+        if (this.settings.playerRole === 'killer') {
+          this.onToast(
+            allFiveDone
+              ? `👁️‍🗨️ Bitter Murmur: เปิดเผย Aura ของผู้รอดชีวิตทุกคนทั้งแผนที่ ${dur} วินาที!`
+              : `👁️‍🗨️ Bitter Murmur: ตรวจพบ Survivor ใกล้ ${gen.labelTh} นาน ${dur} วินาที!`,
+            2.6,
+          );
+        }
+      }
+    }
+
+    const remaining = Math.max(0, GAME_CONFIG.GENERATORS_REQUIRED - this.gensCompleted);
+    if (remaining > 0) {
+      this.onToast(`⚡ ซ่อม ${gen.labelTh} สำเร็จ! เหลืออีก ${remaining} เครื่อง`, 3.2);
+    } else if (!this.gatesPowered) {
+      this.powerExitGates('🚨 ซ่อม Generator ครบ 5 เครื่องแล้ว! ไปสับสวิตช์เปิดประตู Exit Gate เพื่อหลบหนี!');
+    }
+  }
+
+  private powerExitGates(bannerMessage?: string): void {
+    if (this.gatesPowered) return;
+    this.gatesPowered = true;
+    for (const gate of this.map.exitGates) {
+      if (gate.state === 'unpowered') {
+        gate.state = 'powered';
+        gate.gateLight.color.setHex(0xff5030);
+        gate.gateLight.intensity = 3.2;
+      }
+    }
+    this.audio.playExitGatePowered();
+    if (bannerMessage) {
+      this.onToast(bannerMessage, 4.5);
+    }
+  }
+
+  private openExitGate(gate: ExitGateEntity): void {
+    gate.state = 'open';
+    gate.progress = 1;
+    gate.gateLight.color.setHex(0x52ff8a);
+    gate.gateLight.intensity = 3.8;
+    if (gate.doorColliderId) {
+      this.collision.setBoxEnabled(gate.doorColliderId, false);
+    }
+    this.audio.playExitGatePowered();
+    this.emitLoudNoise(gate.switchPosition.x, 3.2, gate.switchPosition.z, `${gate.labelTh} เปิดออกแล้ว!`, true);
+    this.triggerEndgameCollapse(`🔥 ${gate.labelTh} เปิดออกแล้ว! เริ่มนับถอยหลัง Endgame Collapse 2 นาที — รีบหลบหนีก่อน The Entity สังเวย!`);
+  }
+
+  private triggerEndgameCollapse(message: string): void {
+    if (this.egcActive) {
+      this.onToast(message, 3.6);
+      return;
+    }
+    this.egcActive = true;
+    this.egcRemaining = GAME_CONFIG.ENDGAME_COLLAPSE_SECONDS;
+    this.audio.playEndgameCollapseStart();
+    this.vfx.setEndgameCollapseIntensity(0.08);
+    this.onToast(message, 4.6);
+  }
+
+  private trySurvivorHatchEscape(surv: CharacterActor): boolean {
+    if (!this.activeHatch || this.activeHatch.state !== 'open') return false;
+    if (surv.carriedByKiller || surv.health === 'hooked' || !surv.isPlayableOnMap()) return false;
+    const d = Math.hypot(surv.position.x - this.activeHatch.position.x, surv.position.z - this.activeHatch.position.z);
+    if (d > GAME_CONFIG.HATCH_INTERACT_RANGE) return false;
+
+    surv.health = 'escaped';
+    this.hatchEscaped = true;
+    if (surv.id === this.localActor.id) {
+      this.awardBP('survival', 7000, 'หลบหนีผ่าน Hatch สำเร็จ!');
+    }
+    this.audio.playGeneratorComplete();
+    this.onToast(`🕳️ ${surv.name} กระโดดลง Hatch หลบหนีพิเศษสำเร็จ!`, 3.8);
+    return true;
+  }
+
+  private closeHatchByKiller(): void {
+    if (!this.activeHatch || this.activeHatch.state !== 'open') return;
+    this.activeHatch.state = 'closed';
+    this.audio.playHatchSlamClose({ x: this.activeHatch.position.x, y: 0.4, z: this.activeHatch.position.z });
+    this.awardBP('deviousness', 500, 'เหยียบปิด Hatch');
+    this.recordTutorialProgress('pressure_object', 1);
+    this.emitLoudNoise(this.activeHatch.position.x, 1.5, this.activeHatch.position.z, 'Killer ปิด Hatch แล้ว!', true);
+    this.powerExitGates();
+    this.triggerEndgameCollapse(
+      '🔒 Killer เหยียบปิด Hatch แล้ว! ประตู Exit Gate เปิดไฟพร้อมใช้งาน และเริ่ม Endgame Collapse 2 นาที!',
+    );
+  }
+
+  private performSelfUnhook(surv: CharacterActor, isFourPercentKobe = false): void {
+    const hook = this.map.hooks.find((h) => h.id === surv.hookedOnId);
+    if (hook) {
+      hook.state = 'ready';
+      hook.occupantId = null;
+    }
+    surv.health = 'injured';
+    surv.hookedOnId = null;
+    surv.antiCampProgress = 0;
+    surv.hookAttemptProgress = 0;
+    surv.enduranceTimer = GAME_CONFIG.UNHOOK_ENDURANCE_DURATION;
+    surv.hitSpeedBoostTimer = GAME_CONFIG.SURVIVOR_HIT_BOOST_DURATION;
+    surv.position.y = 0;
+    this.collision.resolveMovement(surv.position, GAME_CONFIG.SURVIVOR_RADIUS, GAME_CONFIG.SURVIVOR_HEIGHT);
+    this.audio.playUnhookLift({ x: surv.position.x, y: 2.1, z: surv.position.z });
+    this.audio.playSelfUnhookSuccess();
+    if (surv.id === this.localActor.id) {
+      this.awardBP('survival', 1500, isFourPercentKobe ? 'ปลดตัวเอง 4% สำเร็จ! (Kobe!)' : 'ปลดตัวเองลงจากตะขอ (Self-Unhook)');
+    }
+    this.emitLoudNoise(
+      surv.position.x,
+      2.0,
+      surv.position.z,
+      `${surv.name} ปลดตัวเองลงจากตะขอ!`,
+      true,
+    );
+    this.onToast(
+      isFourPercentKobe
+        ? `⚡ 4% KOBE!! ${surv.name} ดึงตัวเองหลุดจากตะขอได้อย่างปาฏิหาริย์! (+Endurance 5 วิ)`
+        : `⚡ ANTI-FACE-CAMP! ${surv.name} ปลดตัวเองลงจากตะขอได้สำเร็จ! (+Endurance 5 วิ)`,
+      3.4,
+    );
+  }
+
+  private updateWorldSystems(dt: number): void {
+    // 0. Phase 5: Perk timers (Corrupt Intervention, BBQ, Bitter Murmur, Sabotaged Hooks, Chest lids)
+    if (this.corruptRemaining > 0) {
+      this.corruptRemaining = Math.max(0, this.corruptRemaining - dt);
+      if (this.corruptRemaining <= 0) {
+        this.unblockCorruptGenerators();
+        this.onToast('🕸️ Corrupt Intervention หมดเวลาแล้ว — Generator ทุกเครื่องปลดล็อก!', 2.4);
+      }
+    }
+    if (this.bbqAuraTimer > 0) {
+      this.bbqAuraTimer = Math.max(0, this.bbqAuraTimer - dt);
+      if (this.bbqAuraTimer <= 0) this.bbqRevealIds.clear();
+    }
+    if (this.bitterMurmurTimer > 0) {
+      this.bitterMurmurTimer = Math.max(0, this.bitterMurmurTimer - dt);
+      if (this.bitterMurmurTimer <= 0) this.bitterRevealIds.clear();
+    }
+    for (const h of this.map.hooks) {
+      if (h.state === 'sabotaged' && h.sabotageTimer && h.sabotageTimer > 0) {
+        h.sabotageTimer -= dt;
+        if (h.sabotageTimer <= 0) {
+          h.state = 'ready';
+          h.sabotageTimer = 0;
+          h.mesh.rotation.z = 0;
+          h.lanternLight.intensity = 1.45;
+        }
+      }
+    }
+    for (const c of this.map.chests) {
+      if (c.state === 'opened') {
+        c.lidMesh.rotation.x += (-1.35 - c.lidMesh.rotation.x) * Math.min(1, dt * 8);
+        c.lidMesh.position.y = 0.72;
+        c.lidMesh.position.z = -0.25;
+      }
+    }
+
+    // 0.5. Phase 6: Bear Trap Jaw Animation + Flying Huntress Hatchet Physics
+    for (const trap of this.bearTraps) {
+      if (trap.state === 'carried') continue;
+      const targetJawX = trap.state === 'armed' ? -Math.PI * 0.45 : -0.16;
+      trap.leftJaw.rotation.x += (targetJawX - trap.leftJaw.rotation.x) * Math.min(1, dt * 16);
+      trap.rightJaw.rotation.x += (targetJawX - trap.rightJaw.rotation.x) * Math.min(1, dt * 16);
+    }
+    this.updateHatchets(dt);
+
+    // 1. Generators regression, piston speed, live welding/regression sparks & lighting
+    this.genSparkEmitTimer -= dt;
+    const emitGenSparksNow = this.genSparkEmitTimer <= 0;
+    if (emitGenSparksNow) {
+      this.genSparkEmitTimer = 0.24 + Math.random() * 0.22;
+    }
+
+    for (let i = 0; i < this.map.generators.length; i++) {
+      const gen = this.map.generators[i];
+      if (gen.state === 'incomplete' && gen.regressing && (gen.activeRepairers ?? 0) === 0) {
+        gen.progress = Math.max(0, gen.progress - GAME_CONFIG.GENERATOR_REGRESS_RATE * dt);
+        if (gen.progress <= 0) gen.regressing = false;
+      }
+
+      if (emitGenSparksNow && gen.state === 'incomplete') {
+        if ((gen.activeRepairers ?? 0) > 0) {
+          this.vfx.spawnGeneratorSparks(gen.position.x, 1.18, gen.position.z, 3, false);
+        } else if (gen.regressing) {
+          this.vfx.spawnGeneratorSparks(gen.position.x, 1.24, gen.position.z, 4, true);
+        }
+      }
+
+      const pistonSpeed = gen.state === 'completed' ? 14 : 2.2 + gen.progress * 9.5;
+      for (let p = 0; p < gen.pistons.length; p++) {
+        gen.pistons[p].position.y = 1.22 + Math.sin(this.animClock * pistonSpeed + i + p * 1.4) * 0.045;
+      }
+
+      if (gen.state === 'incomplete') {
+        const flicker = 1.4 + gen.progress * 1.4 + Math.sin(this.animClock * (4.5 + gen.progress * 6) + i) * 0.25;
+        gen.lampLight.intensity = flicker;
+      }
+    }
+
+    // 1.5. Articulated Entity Spider Legs hovering above any Hook in Stage 2 (Struggle)!
+    const stage2Hooks: Array<{
+      id: string;
+      x: number;
+      z: number;
+      progress: number;
+      stabFlash: number;
+      pushback: number;
+    }> = [];
+    for (const s of this.survivors) {
+      if (s.health === 'hooked' && s.hookStages === 2 && s.sacrificeTimer <= 0 && s.hookedOnId) {
+        const hk = this.map.hooks.find((h) => h.id === s.hookedOnId);
+        if (hk) {
+          stage2Hooks.push({
+            id: hk.id,
+            x: hk.hookPoint.x,
+            z: hk.hookPoint.z,
+            progress: 1 - s.hookStageTimer / GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS,
+            stabFlash: s.entityStabImpulse,
+            pushback: s.entityPushbackImpulse,
+          });
+        }
+      }
+    }
+    this.vfx.syncHookStage2EntityLegs(stage2Hooks);
+
+    // 2. Pallets slam animation
+    for (const pal of this.map.pallets) {
+      if (pal.state === 'broken') continue;
+      const targetRotZ = pal.state === 'dropped' ? -Math.PI * 0.5 : -0.14;
+      pal.plankGroup.rotation.z += (targetRotZ - pal.plankGroup.rotation.z) * Math.min(1, dt * 16);
+    }
+
+    // 3. Windows Entity-Blocker cooldown
+    for (const win of this.map.windows) {
+      if (win.state === 'blocked' && win.blockedTimer !== undefined) {
+        win.blockedTimer -= dt;
+        if (win.blockedTimer <= 0) {
+          win.state = 'open';
+          win.blockedTimer = 0;
+        }
+      }
+    }
+
+    // 4. Exit Gate 3 status bulbs + smooth door slide open
+    for (const gate of this.map.exitGates) {
+      for (let i = 0; i < gate.statusBulbs.length; i++) {
+        const threshold = (i + 1) * 0.25;
+        const mat = gate.statusBulbs[i].material as THREE.MeshStandardMaterial;
+        mat.emissiveIntensity = gate.progress >= threshold ? 2.6 : gate.state === 'powered' ? 0.55 : 0.15;
+      }
+      if (gate.state === 'open') {
+        gate.doorMesh.position.y += (6.2 - gate.doorMesh.position.y) * Math.min(1, dt * 2.5);
+      }
+    }
+
+    // 5. Locker door open/close visual feedback
+    for (const lock of this.map.lockers) {
+      if (lock.doorAnimTimer && lock.doorAnimTimer > 0) {
+        lock.doorAnimTimer = Math.max(0, lock.doorAnimTimer - dt);
+        const swing = Math.sin((lock.doorAnimTimer / 0.65) * Math.PI) * 1.1;
+        lock.leftDoor.rotation.y = -swing;
+        lock.rightDoor.rotation.y = swing;
+      } else {
+        lock.leftDoor.rotation.y = 0;
+        lock.rightDoor.rotation.y = 0;
+      }
+    }
+
+    // 6. Hatch Spawn Rule: spawns & opens automatically when exactly 1 active Survivor remains!
+    const aliveOnMap = this.survivors.filter((s) => s.isPlayableOnMap());
+    if (!this.trialFinished && !this.activeHatch && aliveOnMap.length === 1 && this.map.hatchSpots.length > 0) {
+      const picked = this.map.hatchSpots[Math.floor(Math.random() * this.map.hatchSpots.length)];
+      picked.state = 'open';
+      picked.mesh.visible = true;
+      this.activeHatch = picked;
+      this.audio.playHatchSpawn();
+      this.onToast(
+        '🕳️ เหลือผู้รอดชีวิตคนสุดท้าย! ช่องทางหลบหนีพิเศษ (The Hatch) เปิดขึ้นแล้ว — ฟังเสียงฮัมเพื่อค้นหา!',
+        4.6,
+      );
+    }
+
+    // Animate active Hatch lid, glowing mist beam & eerie light
+    if (this.activeHatch) {
+      const isOpen = this.activeHatch.state === 'open';
+      if (this.activeHatch.lidMesh) {
+        const targetRot = isOpen ? -Math.PI * 0.58 : 0;
+        this.activeHatch.lidMesh.rotation.x += (targetRot - this.activeHatch.lidMesh.rotation.x) * Math.min(1, dt * 8);
+      }
+      if (this.activeHatch.mistColumn) {
+        this.activeHatch.mistColumn.visible = isOpen;
+        if (isOpen) this.activeHatch.mistColumn.rotation.y += dt * 1.2;
+      }
+      if (this.activeHatch.hatchLight) {
+        this.activeHatch.hatchLight.intensity = isOpen ? 2.4 + Math.sin(this.animClock * 5) * 0.45 : 0;
+      }
+    }
+
+    // 7. Endgame Collapse Countdown (120s, slows to 50% if any Survivor is Dying or Hooked!)
+    if (this.egcActive && !this.trialFinished) {
+      const anyVulnerable = this.survivors.some((s) => s.health === 'dying' || s.health === 'hooked');
+      this.egcSlowed = anyVulnerable;
+      const rate = anyVulnerable ? GAME_CONFIG.ENDGAME_SLOWDOWN_FACTOR : 1.0;
+      this.egcRemaining = Math.max(0, this.egcRemaining - dt * rate);
+
+      const elapsedFraction = 1 - this.egcRemaining / GAME_CONFIG.ENDGAME_COLLAPSE_SECONDS;
+      this.vfx.setEndgameCollapseIntensity(0.08 + elapsedFraction * 0.92);
+
+      if (this.egcRemaining <= 0) {
+        let victims = 0;
+        for (const s of this.survivors) {
+          if (!s.isPlayableOnMap()) continue;
+          const alreadyAscending = s.sacrificeTimer > 0;
+          if (s.hookedOnId) {
+            const hook = this.map.hooks.find((h) => h.id === s.hookedOnId);
+            if (hook) {
+              hook.state = alreadyAscending ? 'consumed' : 'ready';
+              hook.occupantId = null;
+            }
+          }
+          s.carriedByKiller = false;
+          s.hookedOnId = null;
+          s.sacrificeTimer = 0;
+          s.health = 'sacrificed';
+          if (!alreadyAscending) {
+            this.vfx.spawnEntitySacrificeBurst(s.position.x, s.position.z);
+            victims++;
+          }
+        }
+        this.killer.carryingSurvivorId = null;
+        this.egcKills += victims;
+        if (victims > 0) {
+          this.awardBP('sacrifice', victims * 750, 'The Entity สังเวยช่วง Endgame');
+          this.audio.playEntitySacrificeRoar();
+          this.onToast(`🔥 หมดเวลา Endgame Collapse! The Entity สังเวยผู้ที่เหลือ ${victims} คน!`, 4.2);
+        }
+      }
+    }
+  }
+
+  private updateHatchets(dt: number): void {
+    for (let i = this.hatchets.length - 1; i >= 0; i--) {
+      const h = this.hatchets[i];
+      h.age += dt;
+      const prev = h.position.clone();
+      h.velocity.y -= 9.8 * dt;
+      h.position.addScaledVector(h.velocity, dt);
+      h.mesh.position.copy(h.position);
+      h.mesh.rotation.x -= dt * 19; // Rapid end-over-end axe spin!
+
+      let hitSomething = false;
+
+      // 1. Check Survivor hit!
+      for (const surv of this.survivors) {
+        if (surv.health !== 'healthy' && surv.health !== 'injured') continue;
+        if (surv.insideLockerId) continue;
+        const hDist = Math.hypot(h.position.x - surv.position.x, h.position.z - surv.position.z);
+        if (hDist <= 0.6 && h.position.y >= 0.12 && h.position.y <= 1.88) {
+          hitSomething = true;
+          surv.triggerHitFlinch();
+          const hitPos = { x: surv.position.x, y: 1.25, z: surv.position.z };
+          this.vfx.spawnBloodPool(surv.position.x, surv.position.z);
+          this.vfx.spawnBloodSpray(surv.position.x, 1.2, surv.position.z, 18);
+          this.audio.playHatchetHit(true, 1, hitPos);
+
+          if (surv.enduranceTimer > 0 && surv.health === 'injured') {
+            surv.enduranceTimer = 0;
+            surv.hitSpeedBoostTimer = GAME_CONFIG.SURVIVOR_HIT_BOOST_DURATION;
+            this.audio.playDeadHardShield();
+            this.onToast(`🛡️ ENDURANCE! ${surv.name} รับขวานขว้างไว้ได้และพุ่งหนี!`, 2.4);
+          } else {
+            this.audio.playSurvivorScream(1, hitPos, false);
+            this.awardBP('deviousness', 450, 'ปาขวานโดนเหยื่อ (Hatchet Hit)');
+            this.recordTutorialProgress('hit_survivor', 1);
+            if (surv.health === 'healthy') {
+              surv.health = 'injured';
+              surv.hitSpeedBoostTimer = GAME_CONFIG.SURVIVOR_HIT_BOOST_DURATION;
+              this.onToast(`🪓🩸 ขวานของ The Huntress ปักเข้าที่ ${surv.name} (บาดเจ็บ)!`, 2.4);
+            } else {
+              surv.health = 'dying';
+              surv.recoverProgress = 0;
+              surv.healProgress = 0;
+              surv.selfHealProgress = 0;
+              if (this.corruptRemaining > 0) this.unblockCorruptGenerators();
+              this.onToast(`🪓💥 ขวานระยะไกลของ The Huntress ฟัน ${surv.name} ล้มลง!`, 2.8);
+            }
+          }
+          break;
+        }
+      }
+
+      // 2. Check Wall / Tree / Ground collision or expiration
+      if (!hitSomething && (h.age > 3.5 || this.collision.hitsSolidProjectile(prev, h.position, 0.08))) {
+        hitSomething = true;
+        const dLocal = Math.hypot(h.position.x - this.localActor.position.x, h.position.z - this.localActor.position.z);
+        this.audio.playHatchetHit(false, Math.max(0.1, 1 - dLocal / 28), {
+          x: h.position.x,
+          y: h.position.y,
+          z: h.position.z,
+        });
+      }
+
+      if (hitSomething) {
+        this.scene.remove(h.mesh);
+        disposeObject3D(h.mesh);
+        this.hatchets.splice(i, 1);
+      }
+    }
+  }
+
+  private updateChaseAndBloodlust(dt: number): void {
+    let anyInChase = false;
+
+    for (const s of this.survivors) {
+      if (s.health !== 'healthy' && s.health !== 'injured') {
+        s.inChase = false;
+        s.chaseWindowVaults.clear();
+        continue;
+      }
+      const d = Math.hypot(s.position.x - this.killer.position.x, s.position.z - this.killer.position.z);
+      const los = d < 14 && this.collision.hasLineOfSight(this.killer.position.x, this.killer.position.z, s.position.x, s.position.z);
+
+      if (los && (s.stance === 'sprint' || d < 8.5) && !this.killer.carryingSurvivorId && !this.killer.isCloaked) {
+        s.inChase = true;
+        s.activityLabel = s.activityLabel || 'กำลังโดนไล่';
+        anyInChase = true;
+      } else if (d > 18 || this.killer.carryingSurvivorId || this.killer.isCloaked) {
+        s.inChase = false;
+        s.chaseWindowVaults.clear();
+      } else if (s.inChase) {
+        anyInChase = true;
+      }
+    }
+
+    this.killer.inChase = anyInChase;
+    const localChased =
+      this.localActor.role === 'killer' ? this.killer.inChase : this.localActor.isPlayableOnMap() && this.localActor.inChase;
+    if (localChased && !this.trialFinished) {
+      if (this.localActor.role === 'survivor') {
+        this.recordTutorialProgress('survive_chase', dt);
+      }
+      this.bpChaseTimer += dt;
+      if (this.bpChaseTimer >= 3.0) {
+        this.bpChaseTimer = 0;
+        if (this.localActor.role === 'survivor') {
+          this.awardBP('boldness', 140, 'ถ่วงเวลาใน Chase');
+        } else {
+          this.awardBP('hunter', 140, 'ไล่ล่าเหยื่อ (Chase)');
+        }
+      }
+    } else {
+      this.bpChaseTimer = 0;
+    }
+
+    if (anyInChase && !this.killer.carryingSurvivorId && this.killer.stunTimer <= 0) {
+      this.killer.chaseDuration += dt;
+      if (this.killer.chaseDuration >= GAME_CONFIG.BLOODLUST_TIER3_TIME) this.killer.bloodlustTier = 3;
+      else if (this.killer.chaseDuration >= GAME_CONFIG.BLOODLUST_TIER2_TIME) this.killer.bloodlustTier = 2;
+      else if (this.killer.chaseDuration >= GAME_CONFIG.BLOODLUST_TIER1_TIME) this.killer.bloodlustTier = 1;
+      else this.killer.bloodlustTier = 0;
+    } else {
+      this.killer.chaseDuration = Math.max(0, this.killer.chaseDuration - dt * 2.5);
+      if (this.killer.chaseDuration < GAME_CONFIG.BLOODLUST_TIER1_TIME) {
+        this.killer.bloodlustTier = 0;
+      }
+    }
+  }
+
+  private updateSkillChecks(dt: number): void {
+    if (this.localActor.role !== 'survivor' || this.trialFinished) {
+      this.skillCheck.update(dt, null);
+      return;
+    }
+
+    if (this.localActor.health === 'hooked' && this.localActor.hookStages === 2 && this.localActor.sacrificeTimer <= 0) {
+      this.skillCheck.update(dt, 'struggle');
+    } else if (this.localRepairingGenId) {
+      this.skillCheck.update(dt, 'generator');
+    } else if (this.localHealingTargetId) {
+      this.skillCheck.update(dt, 'heal');
+    } else {
+      this.skillCheck.update(dt, null);
+    }
+  }
+
+  private updateAuras(): void {
+    const isKiller = this.settings.playerRole === 'killer';
+    const localSurv = !isKiller ? this.localActor : null;
+    const mapActive = Boolean(localSurv?.mapChanneling);
+    const keyActive = Boolean(localSurv?.keyChanneling);
+    const hasWOO = Boolean(localSurv?.hasPerk('windows_of_opportunity'));
+    const hasBond = Boolean(localSurv?.hasPerk('bond'));
+    const hookedSurvs = this.survivors.filter((s) => s.health === 'hooked');
+    const kindredActive =
+      hookedSurvs.length > 0 &&
+      (Boolean(localSurv?.hasPerk('kindred')) || hookedSurvs.some((s) => s.hasPerk('kindred')));
+
+    // Generators: Killer always sees incomplete/blocked Gens; Survivor sees them when channeling Map!
+    for (const g of this.map.generators) {
+      if (g.auraMesh) {
+        g.auraMesh.visible =
+          this.auraDebugOverride ||
+          (isKiller && (g.state === 'incomplete' || g.state === 'blocked')) ||
+          (mapActive && g.state === 'incomplete');
+      }
+    }
+
+    // Hooks: visible to Killer while carrying a Survivor!
+    const killerCarrying = isKiller && Boolean(this.killer.carryingSurvivorId);
+    for (const h of this.map.hooks) {
+      if (h.auraMesh) {
+        h.auraMesh.visible = this.auraDebugOverride || (killerCarrying && h.state === 'ready');
+      }
+    }
+
+    // Exit Gates: visible when powered OR when Survivor channels Map!
+    for (const gate of this.map.exitGates) {
+      if (gate.auraMesh) {
+        gate.auraMesh.visible = this.auraDebugOverride || this.gatesPowered || mapActive;
+      }
+    }
+
+    // Pallets & Windows: Windows of Opportunity (Tier I: 22m / II: 26m / III: 30m)!
+    const wooRange = this.getPerkTier('windows_of_opportunity') === 3 ? 30 : this.getPerkTier('windows_of_opportunity') === 2 ? 26 : 22;
+    for (const pal of this.map.pallets) {
+      if (!pal.auraMesh) continue;
+      const showWOO =
+        hasWOO &&
+        pal.state !== 'broken' &&
+        localSurv !== null &&
+        Math.hypot(pal.position.x - localSurv.position.x, pal.position.z - localSurv.position.z) <= wooRange;
+      pal.auraMesh.visible = this.auraDebugOverride || showWOO;
+    }
+    for (const win of this.map.windows) {
+      if (!win.auraMesh) continue;
+      const showWOO =
+        hasWOO &&
+        win.state === 'open' &&
+        localSurv !== null &&
+        Math.hypot(win.position.x - localSurv.position.x, win.position.z - localSurv.position.z) <= wooRange;
+      win.auraMesh.visible = this.auraDebugOverride || showWOO;
+    }
+
+    // Lockers: Huntress sees white Auras on empty Lockers when low on Hatchets (<= 2)!
+    const huntressNeedsReload = isKiller && this.killer.killerId === 'huntress' && this.killer.hatchets <= 2;
+    for (const lock of this.map.lockers) {
+      if (lock.auraMesh) {
+        lock.auraMesh.visible = this.auraDebugOverride || (huntressNeedsReload && lock.state === 'empty');
+      }
+    }
+    for (const chest of this.map.chests) {
+      if (chest.auraMesh) {
+        chest.auraMesh.visible = this.auraDebugOverride;
+      }
+    }
+
+    // Bear Traps: The Trapper always sees crimson Auras of all on-map traps!
+    const isTrapperPlayer = isKiller && this.killer.killerId === 'trapper';
+    for (const trap of this.bearTraps) {
+      trap.auraMesh.visible = (this.auraDebugOverride || isTrapperPlayer) && trap.state !== 'carried';
+    }
+
+    // Hatch Aura: shown in Aura Debug OR when Survivor channels Map!
+    for (const h of this.map.hatchSpots) {
+      if (h.auraMesh) {
+        h.auraMesh.visible = (this.auraDebugOverride || mapActive) && h.mesh.visible;
+      }
+    }
+
+    // Survivor Auras:
+    // - For Survivor player: Hooked/Dying teammates (crimson), Bond (<36m yellow), Kindred (all teammates while anyone hooked)
+    // - For Killer player: Barbecue & Chilli (>28m after hook), Bitter Murmur (after Gen completion)
+    for (const s of this.survivors) {
+      if (isKiller) {
+        const revealed =
+          s.trappedInId !== null ||
+          (this.bbqAuraTimer > 0 && this.bbqRevealIds.has(s.id)) ||
+          (this.bitterMurmurTimer > 0 && this.bitterRevealIds.has(s.id));
+        s.setAuraVisible(revealed && s.isPlayableOnMap(), 0xff2820);
+      } else {
+        if (s.id === this.localActor.id || !s.isPlayableOnMap()) {
+          s.setAuraVisible(false);
+          continue;
+        }
+        if (s.health === 'hooked' || s.health === 'dying' || s.trappedInId !== null) {
+          s.setAuraVisible(true, 0xff3b28);
+        } else {
+          const bondRange = this.getPerkTier('bond') === 3 ? 36 : this.getPerkTier('bond') === 2 ? 32 : 28;
+          const d = Math.hypot(s.position.x - this.localActor.position.x, s.position.z - this.localActor.position.z);
+          // Authentic DBD Basekit Rule: while YOU are hooked, you see ALL living teammates' Auras across the entire map!
+          const isLocalHooked = localSurv?.health === 'hooked';
+          const showAllyYellow = isLocalHooked || (hasBond && d <= bondRange) || kindredActive;
+          s.setAuraVisible(showAllyYellow, 0xffd24c);
+        }
+      }
+    }
+
+    // Killer Aura (for Survivor player): Key channeling (<24m) OR Kindred (checks ALL hooked survivors!)
+    if (!isKiller && localSurv) {
+      const kindredRange = this.getPerkTier('kindred') === 3 ? 16 : this.getPerkTier('kindred') === 2 ? 14 : 12;
+      const dKiller = Math.hypot(this.killer.position.x - localSurv.position.x, this.killer.position.z - localSurv.position.z);
+      const keyReveal = keyActive && dKiller <= 24;
+      const kindredReveal =
+        kindredActive &&
+        hookedSurvs.some(
+          (hs) => Math.hypot(this.killer.position.x - hs.position.x, this.killer.position.z - hs.position.z) <= kindredRange,
+        );
+      this.killer.setAuraVisible(keyReveal || kindredReveal, 0xff2222);
+    } else {
+      this.killer.setAuraVisible(false);
+    }
+  }
+
+  private pickDesignatedBotRescuer(): string | null {
+    const needy = this.survivors.find(
+      (s) => (s.health === 'hooked' && s.sacrificeTimer <= 0) || (s.health === 'dying' && !s.carriedByKiller),
+    );
+    if (!needy) return null;
+
+    let bestId: string | null = null;
+    let bestScore = Infinity;
+    for (const s of this.survivors) {
+      if (!s.isBot || s.id === needy.id) continue;
+      if (s.health !== 'healthy' && s.health !== 'injured') continue;
+      if (s.inChase) continue;
+      const d = Math.hypot(s.position.x - needy.position.x, s.position.z - needy.position.z);
+      const injuredPenalty = s.health === 'injured' ? 12 : 0;
+      if (d + injuredPenalty < bestScore) {
+        bestScore = d + injuredPenalty;
+        bestId = s.id;
+      }
+    }
+    return bestId;
+  }
+
+  private computeLocalPrompt(): void {
+    const actor = this.localActor;
+    if (!actor.isPlayableOnMap() || actor.isBusy()) return;
+
+    if (actor.role === 'survivor') {
+      if (actor.carriedByKiller) {
+        this.localPromptTitle = 'กำลังถูก Killer อุ้ม!';
+        this.localPromptSub = 'กด [E / คลิกซ้าย] ค้างไว้เพื่อดิ้น (Wiggle)';
+        return;
+      }
+      if (actor.health === 'hooked') {
+        if (actor.sacrificeTimer > 0) {
+          this.localPromptTitle = '💀 THE ENTITY กำลังสังเวย...';
+          this.localPromptSub = 'ความตายไม่ใช่ทางหลบหนี (Death Is Not An Escape)';
+          return;
+        }
+        if (actor.antiCampProgress >= 1) {
+          this.localPromptTitle = '⚡ เกจ Anti-Face-Camp เต็ม 100%!';
+          this.localPromptSub = 'กด [Space / E] เพื่อปลดตัวเองลงจากตะขอทันที (+Endurance 5 วิ)!';
+          return;
+        }
+        this.localPromptTitle = `ถูกแขวนบนตะขอ (Hook Stage ${actor.hookStages}/3)`;
+        this.localPromptSub =
+          actor.hookStages === 2
+            ? 'กด [Space] ให้ตรงจังหวะ Struggle Skill Check เพื่อดันกรงเล็บ The Entity!'
+            : 'รอเพื่อนมาช่วย (มองเห็นออร่าเพื่อนทั้งแผนที่) • หรือกด [E / คลิกซ้าย] ค้าง พยายามหลุด (4%)';
+        return;
+      }
+      if (this.activeHatch && this.activeHatch.state === 'open') {
+        const dH = Math.hypot(actor.position.x - this.activeHatch.position.x, actor.position.z - this.activeHatch.position.z);
+        if (dH <= GAME_CONFIG.HATCH_INTERACT_RANGE) {
+          this.localPromptTitle = 'ช่องทางหลบหนีพิเศษ (The Hatch)';
+          this.localPromptSub = 'กด [Space / E] กระโดดลง Hatch เพื่อหลบหนีทันที!';
+          return;
+        }
+      }
+      if (
+        this.activeHatch &&
+        this.activeHatch.state === 'closed' &&
+        actor.equippedItem === 'key' &&
+        actor.itemCharges > 0
+      ) {
+        const dH = Math.hypot(actor.position.x - this.activeHatch.position.x, actor.position.z - this.activeHatch.position.z);
+        if (dH <= GAME_CONFIG.HATCH_INTERACT_RANGE) {
+          this.localPromptTitle = 'Hatch ถูกปิดอยู่ — มีกุญแจผี (Skeleton Key)!';
+          this.localPromptSub = 'กด [E / คลิกขวา / F] ค้างไว้เพื่อไขเปิด Hatch หลบหนี!';
+          return;
+        }
+      }
+      if (actor.health === 'dying') {
+        this.localPromptTitle = 'สถานะล้ม (Dying State)';
+        this.localPromptSub = 'กด [E / คลิกซ้าย] ค้างไว้เพื่อพักฟื้น (Recover สูงสุด 95%) หรือคลานหนี';
+        return;
+      }
+      if (actor.insideLockerId) {
+        this.localPromptTitle = 'กำลังซ่อนตัวในตู้ Locker';
+        this.localPromptSub = 'กด [Space] เพื่อออกจากตู้';
+        return;
+      }
+      if (actor.trappedInId) {
+        this.localPromptTitle = '🪤 ติดกับดักหมี (Trapped!)';
+        this.localPromptSub = 'กด [E / คลิกซ้าย] ค้างไว้เพื่อแงะกับดักหมีให้หลุดก่อน Killer มาถึง!';
+        return;
+      }
+
+      // Check nearby teammates to rescue from Bear Trap / unhook / heal
+      for (const ally of this.survivors) {
+        if (ally.id === actor.id) continue;
+        const d = Math.hypot(actor.position.x - ally.position.x, actor.position.z - ally.position.z);
+        if (d <= 2.15 && ally.trappedInId) {
+          this.localPromptTitle = `🪤 ${ally.name} (ติดกับดักหมี!)`;
+          this.localPromptSub = 'กด [E / คลิกซ้าย] ค้างไว้เพื่อแงะกับดักช่วยเพื่อนทันที';
+          return;
+        }
+        if (d <= 2.2 && ally.health === 'hooked' && ally.sacrificeTimer <= 0) {
+          this.localPromptTitle = `${ally.name} (ถูกแขวนบนตะขอ)`;
+          this.localPromptSub = 'กด [E / คลิกซ้าย] เพื่อช่วยเพื่อนลงจากตะขอ (Unhook)';
+          return;
+        }
+        if (d <= 2.0 && (ally.health === 'injured' || (ally.health === 'dying' && !ally.carriedByKiller))) {
+          this.localPromptTitle = `${ally.name} (${ally.health === 'dying' ? 'ล้ม' : 'บาดเจ็บ'})`;
+          this.localPromptSub = 'กด [E / คลิกซ้าย] ค้างไว้เพื่อรักษาเพื่อน (Heal)';
+          return;
+        }
+      }
+
+      // Check Armed Bear Traps (Disarm prompt!)
+      for (const trap of this.bearTraps) {
+        if (trap.state !== 'armed') continue;
+        const dT = Math.hypot(actor.position.x - trap.position.x, actor.position.z - trap.position.z);
+        if (dT <= 1.9 && dT > 0.72) {
+          this.localPromptTitle = '🪤 กับดักหมีพร้อมทำงาน (Armed Bear Trap)';
+          this.localPromptSub = 'กด [E / คลิกซ้าย] ค้างไว้เพื่อปลดชนวนกับดัก (Disarm — จะส่งเสียงแจ้งเตือน Killer)';
+          return;
+        }
+      }
+
+      // Check Generators (including Corrupt Intervention blocked notice!)
+      for (const gen of this.map.generators) {
+        if (gen.state === 'completed') continue;
+        if (Math.hypot(actor.position.x - gen.position.x, actor.position.z - gen.position.z) <= 2.3) {
+          if (gen.state === 'blocked') {
+            this.localPromptTitle = `🕸️ ${gen.labelTh} (ถูก The Entity ล็อก!)`;
+            this.localPromptSub = `Corrupt Intervention เหลือเวลาอีก ${Math.ceil(this.corruptRemaining)} วินาที`;
+            return;
+          }
+          this.localPromptTitle = `${gen.labelTh} (${Math.round(gen.progress * 100)}%)`;
+          this.localPromptSub = 'กด [E / คลิกซ้าย] ค้างไว้เพื่อซ่อม Generator • กด [Space] ตอนมี Skill Check';
+          return;
+        }
+      }
+
+      // Check Supply Chests
+      for (const chest of this.map.chests) {
+        if (chest.state !== 'closed') continue;
+        if (Math.hypot(actor.position.x - chest.position.x, actor.position.z - chest.position.z) <= 2.05) {
+          this.localPromptTitle = chest.labelTh;
+          this.localPromptSub = 'กด [E / คลิกซ้าย] ค้างไว้เพื่อค้นหาไอเทม (Med-Kit / ไฟฉาย / กล่องเครื่องมือ / แผนที่ / กุญแจ)';
+          return;
+        }
+      }
+
+      // Check Toolbox Hook Sabotage prompt
+      if (actor.equippedItem === 'toolbox' && actor.itemCharges > 0) {
+        for (const hook of this.map.hooks) {
+          if (hook.state !== 'ready') continue;
+          if (Math.hypot(actor.position.x - hook.position.x, actor.position.z - hook.position.z) <= 2.2) {
+            this.localPromptTitle = `${hook.labelTh} — 🧰 Toolbox พร้อมใช้งาน`;
+            this.localPromptSub = 'กด [คลิกขวา / F] ค้างไว้เพื่อทำลายตะขอชั่วคราว (Sabotage 30 วิ)';
+            return;
+          }
+        }
+      }
+
+      // Check Powered Exit Gates
+      if (this.gatesPowered) {
+        for (const gate of this.map.exitGates) {
+          if (gate.state !== 'powered') continue;
+          if (Math.hypot(actor.position.x - gate.switchPosition.x, actor.position.z - gate.switchPosition.z) <= 2.4) {
+            this.localPromptTitle = `${gate.labelTh} (${Math.round(gate.progress * 100)}%)`;
+            this.localPromptSub = 'กด [E / คลิกซ้าย] ค้างไว้เพื่อสับสวิตช์เปิดประตู';
+            return;
+          }
+        }
+      }
+
+      // Check Pallet / Window / Locker
+      for (const pal of this.map.pallets) {
+        if (pal.state === 'broken') continue;
+        if (Math.hypot(actor.position.x - pal.position.x, actor.position.z - pal.position.z) <= 2.05) {
+          this.localPromptTitle = pal.labelTh;
+          this.localPromptSub = pal.state === 'up' ? 'กด [Space] เพื่อทิ้ง Pallet ขวาง Killer' : 'กด [Space] เพื่อกระโดดข้าม Pallet';
+          return;
+        }
+      }
+      for (const win of this.map.windows) {
+        if (Math.hypot(actor.position.x - win.position.x, actor.position.z - win.position.z) <= 1.75) {
+          this.localPromptTitle = win.labelTh;
+          this.localPromptSub = win.state === 'blocked' ? 'ถูก The Entity ล็อกชั่วคราว!' : 'กด [Space] เพื่อกระโดดข้ามหน้าต่าง (Vault)';
+          return;
+        }
+      }
+      for (const lock of this.map.lockers) {
+        if (lock.state !== 'empty') continue;
+        if (Math.hypot(actor.position.x - lock.position.x, actor.position.z - lock.position.z) <= 1.7) {
+          this.localPromptTitle = lock.labelTh;
+          this.localPromptSub = 'กด [Space] เพื่อเข้าซ่อนในตู้ Locker';
+          return;
+        }
+      }
+    } else {
+      // KILLER PROMPTS
+      if (actor.isCloaked) {
+        for (const win of this.map.windows) {
+          if (Math.hypot(actor.position.x - win.position.x, actor.position.z - win.position.z) <= 1.75) {
+            this.localPromptTitle = win.labelTh;
+            this.localPromptSub = 'กด [E / Space] เพื่อข้ามหน้าต่าง (ขณะล่องหน)';
+            return;
+          }
+        }
+        return;
+      }
+      if (!actor.carryingSurvivorId && this.activeHatch && this.activeHatch.state === 'open') {
+        const dH = Math.hypot(actor.position.x - this.activeHatch.position.x, actor.position.z - this.activeHatch.position.z);
+        if (dH <= GAME_CONFIG.HATCH_INTERACT_RANGE + 0.15) {
+          this.localPromptTitle = 'ช่องทางหลบหนีพิเศษ (The Hatch — เปิดอยู่)';
+          this.localPromptSub = 'กด [E / Space] เหยียบปิด Hatch และเริ่ม Endgame Collapse ทันที!';
+          return;
+        }
+      }
+
+      if (actor.carryingSurvivorId) {
+        for (const h of this.map.hooks) {
+          if (h.state !== 'ready') continue;
+          if (Math.hypot(actor.position.x - h.position.x, actor.position.z - h.position.z) <= 2.35) {
+            this.localPromptTitle = h.labelTh;
+            this.localPromptSub = 'กด [E / Space] เพื่อแขวน Survivor บนตะขอ';
+            return;
+          }
+        }
+        this.localPromptTitle = 'กำลังอุ้ม Survivor';
+        this.localPromptSub = 'เดินไปยังตะขอสีส้มเรืองแสง (Hook) เพื่อนำไปแขวนก่อนดิ้นหลุด!';
+        return;
+      }
+
+      if (actor.killerId === 'trapper') {
+        for (const s of this.survivors) {
+          if (!s.trappedInId) continue;
+          if (Math.hypot(actor.position.x - s.position.x, actor.position.z - s.position.z) <= 2.2) {
+            this.localPromptTitle = `🪤 ${s.name} (ติดกับดักหมี!)`;
+            this.localPromptSub = 'กด [E / Space] เพื่อยกขึ้นบ่าทันที (Grab)';
+            return;
+          }
+        }
+      }
+
+      for (const s of this.survivors) {
+        if (s.health !== 'dying' || s.carriedByKiller) continue;
+        if (Math.hypot(actor.position.x - s.position.x, actor.position.z - s.position.z) <= 2.1) {
+          this.localPromptTitle = `${s.name} (ล้มอยู่บนพื้น)`;
+          this.localPromptSub = 'กด [E / Space] เพื่ออุ้มไปแขวน Hook';
+          return;
+        }
+      }
+
+      for (const pal of this.map.pallets) {
+        if (pal.state !== 'dropped') continue;
+        if (Math.hypot(actor.position.x - pal.position.x, actor.position.z - pal.position.z) <= 2.25) {
+          this.localPromptTitle = `${pal.labelTh} (ขวางทาง)`;
+          this.localPromptSub = 'กด [E / Space] เพื่อเตะทำลาย Pallet';
+          return;
+        }
+      }
+
+      for (const gen of this.map.generators) {
+        if (gen.state !== 'incomplete' || gen.progress <= 0.02 || gen.regressing) continue;
+        if (Math.hypot(actor.position.x - gen.position.x, actor.position.z - gen.position.z) <= 2.35) {
+          this.localPromptTitle = `${gen.labelTh} (${Math.round(gen.progress * 100)}%)`;
+          this.localPromptSub = 'กด [E / Space] เพื่อเตะทำลายความคืบหน้า Generator';
+          return;
+        }
+      }
+
+      for (const win of this.map.windows) {
+        if (Math.hypot(actor.position.x - win.position.x, actor.position.z - win.position.z) <= 1.75) {
+          this.localPromptTitle = win.labelTh;
+          this.localPromptSub = 'กด [E / Space] เพื่อข้ามหน้าต่าง';
+          return;
+        }
+      }
+
+      for (const lock of this.map.lockers) {
+        if (Math.hypot(actor.position.x - lock.position.x, actor.position.z - lock.position.z) <= 1.95) {
+          this.localPromptTitle = lock.labelTh;
+          this.localPromptSub =
+            actor.killerId === 'huntress' && actor.hatchets < actor.hatchetMax
+              ? `กด [E / Space] เพื่อเติมขวานขว้าง (${actor.hatchets}/${actor.hatchetMax} → 5/5) หรือตรวจตู้`
+              : 'กด [E / Space] เพื่อเปิดตรวจตู้ Locker';
+          return;
+        }
+      }
+
+      if (actor.killerId === 'trapper' && actor.trapsCarried < 2) {
+        for (const trap of this.bearTraps) {
+          if (trap.state !== 'disarmed') continue;
+          if (Math.hypot(actor.position.x - trap.position.x, actor.position.z - trap.position.z) <= 2.15) {
+            this.localPromptTitle = '🪤 กับดักหมี (ยังไม่วาง)';
+            this.localPromptSub = `กด [E / Space] เพื่อเก็บกับดักหมี (${actor.trapsCarried}/2 ชิ้นในมือ)`;
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  private checkMatchEnd(): void {
+    if (this.trialFinished) return;
+    const activeCount = this.survivors.filter((s) => s.isPlayableOnMap()).length;
+    if (activeCount > 0) return;
+
+    this.trialFinished = true;
+    const escapedCount = this.survivors.filter((s) => s.health === 'escaped').length;
+    const sacrificedCount = this.survivors.filter((s) => s.health === 'sacrificed').length;
+
+    let outcomeTitleTh = '';
+    let outcomeSubtitleTh = '';
+    let isVictory = false;
+
+    if (this.settings.playerRole === 'survivor') {
+      const playerEscaped = this.localActor.health === 'escaped';
+      isVictory = playerEscaped;
+      outcomeTitleTh = playerEscaped ? 'รอดชีวิต! (ESCAPED)' : 'ถูกสังเวย (SACRIFICED)';
+      outcomeSubtitleTh = `ผู้รอดชีวิตหนีรอด ${escapedCount} คน • ถูกสังเวย ${sacrificedCount} คน`;
+    } else {
+      isVictory = sacrificedCount >= 3;
+      outcomeTitleTh =
+        sacrificedCount === 4
+          ? 'การล่าสมบูรณ์แบบ! (MERCILESS KILLER)'
+          : sacrificedCount >= 3
+            ? 'สังเวยสำเร็จ! (RUTHLESS KILLER)'
+            : sacrificedCount === 2
+              ? 'เสมอภาค (BRUTAL KILLER)'
+              : 'เหยื่อหลบหนีไปได้ (ENTITY DISPLEASED)';
+      outcomeSubtitleTh = `สังเวยได้ ${sacrificedCount} / 4 คน • หลบหนี ${escapedCount} คน`;
+    }
+
+    const playerEscaped = this.settings.playerRole === 'survivor' && this.localActor.health === 'escaped';
+
+    // Tutorial Drills should NEVER alter ranked Grade Pips, MMR, BP Offerings, or item stock if the match ends early!
+    let progressionReward: TrialSummary['progression'] = undefined;
+    if (!this.settings.tutorialDrillId) {
+      progressionReward = this.progression.recordTrialCompletion({
+        role: this.settings.playerRole,
+        categoryTotals: this.scoreTotals,
+        escaped: playerEscaped,
+        sacrificedCount,
+        gensCompleted: this.gensCompleted,
+        totalHooks: this.totalHooks,
+        mode: 'bots',
+        killerId: this.killer.killerId,
+        isVictory,
+        outcomeTitleTh,
+        escapedCount,
+      });
+
+      if (this.settings.playerRole === 'survivor') {
+        this.progression.resolveMatchItemInventory({
+          broughtItem: this.localBroughtItem,
+          finalItem: this.localActor.equippedItem,
+          escaped: playerEscaped,
+          depleted: this.localItemDepleted,
+        });
+      }
+    } else {
+      outcomeTitleTh = '🎓 จบด่านฝึกสอนก่อนครบภารกิจ';
+      outcomeSubtitleTh = 'ไม่เสียแต้ม Grade / MMR — กดเริ่มใหม่เพื่อฝึกทำภารกิจให้ครบทุกข้อ!';
+    }
+
+    this.summary = {
+      finished: true,
+      playerRole: this.settings.playerRole,
+      killerId: this.killer.killerId,
+      outcomeTitleTh,
+      outcomeSubtitleTh,
+      isVictory,
+      escapedCount,
+      sacrificedCount,
+      hatchEscaped: this.hatchEscaped,
+      egcTriggered: this.egcActive,
+      egcKills: this.egcKills,
+      gensCompleted: this.gensCompleted,
+      totalHooks: this.totalHooks,
+      palletStuns: this.palletStuns,
+      durationSeconds: Math.round(this.trialElapsed),
+      survivors: this.survivors.map((s) => ({
+        name: s.name,
+        isPlayer: !s.isBot,
+        health: s.health,
+        hookStages: s.hookStages,
+      })),
+      progression: progressionReward,
+    };
+  }
+
+  private updateCamera(dt: number): void {
+    if (this.localActor.role === 'killer') {
+      this.camFeel.updateKillerFPS(dt, this.animClock, this.camera, this.killer, this.killerViewModel);
+      return;
+    }
+
+    // Survivor TPS Orbit Camera (or Spectate remaining bot if local player escaped/sacrificed)
+    let focusActor = this.localActor;
+    if (!focusActor.isPlayableOnMap()) {
+      const alive = this.survivors.filter((s) => s.isPlayableOnMap());
+      if (alive.length > 0) {
+        focusActor = alive[this.spectateIndex % alive.length];
+      }
+    }
+
+    this.camFeel.updateSurvivorTPS(dt, this.animClock, this.camera, this.collision, this.localActor, focusActor);
+  }
+
+  private getFocusSurvivor(): CharacterActor | null {
+    if (this.localActor.role === 'killer') return null;
+    if (this.localActor.isPlayableOnMap()) return this.localActor;
+    const alive = this.survivors.filter((s) => s.isPlayableOnMap());
+    if (alive.length > 0) {
+      return alive[this.spectateIndex % alive.length];
+    }
+    return null;
+  }
+
+  private computeTerrorIntensity(focusSurv: CharacterActor | null): number {
+    if (!focusSurv || !focusSurv.isPlayableOnMap()) return 0;
+    // The Wraith is Undetectable (0m Terror Radius!) while Cloaked!
+    if (this.killer.isCloaked) return 0;
+    const radius = KILLER_BY_ID[this.killer.killerId].terrorRadius;
+    const d = Math.hypot(
+      focusSurv.position.x - this.killer.position.x,
+      focusSurv.position.z - this.killer.position.z,
+    );
+    if (d >= radius) return focusSurv.inChase ? 0.65 : 0;
+    const prox = Math.max(0, 1 - d / radius);
+    // Authentic DBD 32m -> 24m -> 16m -> 8m audible & visual heartbeat curve!
+    let intensity = Math.pow(prox, 1.32);
+    if (focusSurv.inChase) {
+      intensity = Math.max(intensity, 0.72);
+    }
+    return Math.min(1, intensity);
+  }
+
+  private resolveSoftSurvivorSeparation(dt: number): void {
+    const minSep = 0.64;
+    for (let i = 0; i < this.survivors.length; i++) {
+      const a = this.survivors[i];
+      if (!a.isPlayableOnMap() || a.carriedByKiller || a.health === 'hooked' || a.insideLockerId || a.vaultMotion) continue;
+      for (let j = i + 1; j < this.survivors.length; j++) {
+        const b = this.survivors[j];
+        if (!b.isPlayableOnMap() || b.carriedByKiller || b.health === 'hooked' || b.insideLockerId || b.vaultMotion) continue;
+        const dx = b.position.x - a.position.x;
+        const dz = b.position.z - a.position.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.001 && d < minSep) {
+          const push = Math.min(0.18, (minSep - d) * 0.5 * Math.min(1, dt * 10));
+          const nx = dx / d;
+          const nz = dz / d;
+          a.position.x -= nx * push;
+          a.position.z -= nz * push;
+          b.position.x += nx * push;
+          b.position.z += nz * push;
+          this.collision.resolveMovement(a.position, GAME_CONFIG.SURVIVOR_RADIUS, GAME_CONFIG.SURVIVOR_HEIGHT);
+          this.collision.resolveMovement(b.position, GAME_CONFIG.SURVIVOR_RADIUS, GAME_CONFIG.SURVIVOR_HEIGHT);
+        }
+      }
+    }
+  }
+
+  private getNearestGeneratorAudioInfo(pos: THREE.Vector3): {
+    distance: number;
+    progress: number;
+    pos: { x: number; y: number; z: number } | null;
+    regressing: boolean;
+  } {
+    let bestDist = 999;
+    let bestGen: GeneratorEntity | null = null;
+    for (const g of this.map.generators) {
+      const d = Math.hypot(pos.x - g.position.x, pos.z - g.position.z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestGen = g;
+      }
+    }
+    if (!bestGen) {
+      return { distance: 999, progress: 0, pos: null, regressing: false };
+    }
+    return {
+      distance: bestDist,
+      progress: bestGen.state === 'completed' ? 1 : bestGen.progress,
+      pos: { x: bestGen.position.x, y: 1.0, z: bestGen.position.z },
+      regressing: Boolean(bestGen.regressing),
+    };
+  }
+
+  private getZoneName(x: number, z: number): string {
+    for (const zDef of this.map.zones) {
+      if (x >= zDef.minX && x <= zDef.maxX && z >= zDef.minZ && z <= zDef.maxZ) {
+        return `${zDef.nameTh} (${zDef.nameEn})`;
+      }
+    }
+    return 'ป่าหมอกรอบนอก (Outer Woods)';
+  }
+
+  private buildHudSnapshot(
+    terrorIntensity: number,
+    huntressLullabyDist: number,
+    focusSurv: CharacterActor | null,
+  ): TrialHudSnapshot {
+    let spectatingName: string | null = null;
+    if (this.localActor.role === 'survivor' && !this.localActor.isPlayableOnMap() && !this.trialFinished && focusSurv) {
+      spectatingName = focusSurv.name;
+    }
+
+    const lullabyIntensity =
+      this.killer.killerId === 'huntress' && huntressLullabyDist < 45
+        ? Math.pow(Math.max(0, 1 - huntressLullabyDist / 45), 1.15)
+        : 0;
+    const survivorChestScreen = focusSurv ? this.camFeel.projectSurvivorChest(this.camera, focusSurv) : null;
+
+    return {
+      playerRole: this.settings.playerRole,
+      killerId: this.killer.killerId,
+      killerPowerHud: this.buildKillerPowerHud(),
+      spectatingName,
+      gensRemaining: Math.max(0, GAME_CONFIG.GENERATORS_REQUIRED - this.gensCompleted),
+      gensTotal: GAME_CONFIG.GENERATORS_REQUIRED,
+      gatesPowered: this.gatesPowered,
+      egcActive: this.egcActive,
+      egcRemaining: this.egcRemaining,
+      egcSlowed: this.egcSlowed,
+      hatchState: this.activeHatch ? this.activeHatch.state : 'hidden',
+      localAntiCampProgress: this.localActor.role === 'survivor' ? this.localActor.antiCampProgress : 0,
+      canSelfUnhook:
+        this.localActor.role === 'survivor' &&
+        this.localActor.health === 'hooked' &&
+        this.localActor.sacrificeTimer <= 0 &&
+        this.localActor.antiCampProgress >= 1,
+      localHookHud:
+        this.localActor.role === 'survivor' && this.localActor.health === 'hooked'
+          ? {
+              stage: (Math.min(3, Math.max(1, this.localActor.hookStages)) as 1 | 2 | 3),
+              remainingSec: Math.max(0, this.localActor.hookStageTimer),
+              maxSec: GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS,
+              totalLifeFrac:
+                this.localActor.sacrificeTimer > 0
+                  ? 0
+                  : this.localActor.hookStages === 1
+                    ? 0.5 + 0.5 * Math.max(0, this.localActor.hookStageTimer / GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS)
+                    : 0.5 * Math.max(0, this.localActor.hookStageTimer / GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS),
+              attemptProgress: this.localActor.hookAttemptProgress,
+              canAttemptEscape:
+                this.localActor.hookStages === 1 &&
+                this.localActor.sacrificeTimer <= 0 &&
+                this.localActor.antiCampProgress < 1,
+              canSelfUnhook: this.localActor.sacrificeTimer <= 0 && this.localActor.antiCampProgress >= 1,
+              ascending: this.localActor.sacrificeTimer > 0,
+            }
+          : null,
+      equippedItem: this.localActor.role === 'survivor' ? this.localActor.equippedItem : 'none',
+      itemCharges: this.localActor.role === 'survivor' ? this.localActor.itemCharges : 0,
+      itemMaxCharges: this.localActor.role === 'survivor' ? this.localActor.itemMaxCharges : 0,
+      perksHud: this.buildPerksHudStatus(),
+      exhaustedSec: Math.ceil(this.localActor.exhaustedTimer),
+      mangledSec: Math.ceil(this.localActor.mangledTimer),
+      enduranceActive: this.localActor.enduranceTimer > 0,
+      killerBlindedAlpha:
+        this.localActor.role === 'killer'
+          ? this.killer.blindTimer > 0
+            ? Math.min(0.95, 0.45 + (this.killer.blindTimer / 2.2) * 0.55)
+            : this.killer.blindProgress * 0.45
+          : 0,
+      survivors: this.survivors.map((s) => ({
+        id: s.id,
+        name: s.name,
+        isPlayer: !s.isBot,
+        health: s.health,
+        hookStages: s.hookStages,
+        hookProgress: Math.max(0, s.hookStageTimer / GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS),
+        bleedoutProgress: Math.max(0, s.bleedoutTimer / GAME_CONFIG.DYING_BLEEDOUT_SECONDS),
+        activityLabel: s.activityLabel,
+        inChase: s.inChase,
+        carried: s.carriedByKiller,
+      })),
+      playerStance: this.localActor.stance,
+      playerSpeed: this.localActor.speed,
+      playerHealth: this.localActor.health,
+      playerInChase: this.localActor.inChase,
+      bloodlustTier: this.killer.bloodlustTier,
+      terrorIntensity,
+      lullabyIntensity,
+      heartbeat: this.audio.getHeartbeatState(),
+      survivorChestScreen,
+      zoneName: this.getZoneName(this.localActor.position.x, this.localActor.position.z),
+      x: this.localActor.position.x,
+      z: this.localActor.position.z,
+      promptTitle: this.localPromptTitle,
+      promptSub: this.localPromptSub,
+      activeAction: this.localActiveAction,
+      skillCheck: this.skillCheck.getSnapshot(),
+      scoreFeed: this.scoreFeed.map((e) => ({ ...e })),
+      totalBpThisTrial: Object.values(this.scoreTotals).reduce((s, v) => s + (v ?? 0), 0),
+      tutorialHud: this.settings.tutorialDrillId
+        ? {
+            drillId: this.settings.tutorialDrillId,
+            levelLabelTh: TUTORIAL_DRILL_BY_ID[this.settings.tutorialDrillId].levelLabelTh,
+            titleTh: TUTORIAL_DRILL_BY_ID[this.settings.tutorialDrillId].titleTh,
+            bpReward: TUTORIAL_DRILL_BY_ID[this.settings.tutorialDrillId].bpReward,
+            completed: this.tutorialCompleted,
+            steps: this.tutorialSteps.map((st) => ({ ...st })),
+          }
+        : null,
+      summary: this.summary,
+    };
+  }
+
+  private buildKillerPowerHud(): KillerPowerHud {
+    const k = this.killer;
+    const def = KILLER_BY_ID[k.killerId];
+    let countText = '';
+    let statusText = '';
+    let chargePct = 0;
+    let overdriveActive = false;
+
+    if (k.killerId === 'trapper') {
+      const armedCount = this.bearTraps.filter((t) => t.state === 'armed' || t.state === 'trapped').length;
+      countText = `${k.trapsCarried} / 2`;
+      statusText = `วางทำงานอยู่ ${armedCount} ชิ้น • [คลิกขวา/F] วางกับดัก`;
+      chargePct = k.trapPlaceProgress > 0 ? Math.round(k.trapPlaceProgress * 100) : Math.round((k.trapsCarried / 2) * 100);
+    } else if (k.killerId === 'wraith') {
+      countText = k.isCloaked ? 'CLOAKED' : k.uncloakBoostTimer > 0 ? 'BOOST!' : 'VISIBLE';
+      statusText = k.isCloaked
+        ? 'ล่องหน 6.0 m/s • Terror 0m • กด [คลิกขวา/F] เพื่อปรากฏตัว'
+        : k.uncloakBoostTimer > 0
+          ? 'พุ่งโจมตีหลัง Uncloak (6.4 m/s)!'
+          : 'กด [คลิกขวา/F] ค้างไว้เพื่อสั่นระฆังล่องหน';
+      chargePct =
+        k.cloakChannelTarget !== null
+          ? Math.round(k.cloakChannelProgress * 100)
+          : k.isCloaked
+            ? 100
+            : 0;
+    } else if (k.killerId === 'huntress') {
+      countText = `${k.hatchets} / ${k.hatchetMax}`;
+      statusText =
+        k.hatchets === 0
+          ? 'ขวานหมด! ไปเติมที่ตู้ Locker (ออร่าขาว) [E]'
+          : k.hatchetWinding
+            ? 'ง้างขวานแล้ว — ปล่อยปุ่มเพื่อขว้าง!'
+            : 'กด [คลิกขวา/F] ค้างแล้วปล่อยเพื่อขว้างขวาน';
+      chargePct = k.hatchetWinding
+        ? Math.round(k.hatchetWindup * 100)
+        : Math.round((k.hatchets / k.hatchetMax) * 100);
+    } else {
+      overdriveActive = k.overdriveTimer > 0;
+      countText = overdriveActive
+        ? `🔥 ${Math.ceil(k.overdriveTimer)}s`
+        : `${Math.round(k.overdriveCharge * 100)}% OD`;
+      statusText = k.chainsawSprinting
+        ? overdriveActive
+          ? '🔥 OVERDRIVE SPRINT (11.0 m/s) — ฟันทีเดียวล้ม!'
+          : 'CHAINSAW SPRINT (9.2 m/s) — ฟันทีเดียวล้ม!'
+        : overdriveActive
+          ? '🔥 Overdrive พร้อม! ชาร์จเร็วขึ้น 20% • [คลิกขวา/F] ค้าง'
+          : 'กด [คลิกขวา/F] ค้างเพื่อเร่งเลื่อยยนต์พุ่งสังหาร';
+      chargePct = k.chainsawSprinting
+        ? 100
+        : k.chainsawCharge > 0
+          ? Math.round(k.chainsawCharge * 100)
+          : Math.round(k.overdriveCharge * 100);
+    }
+
+    return {
+      killerId: k.killerId,
+      killerNameEn: def.nameEn,
+      killerNameTh: def.nameTh,
+      icon: def.icon,
+      powerNameTh: def.powerNameTh,
+      countText,
+      statusText,
+      chargePct,
+      overdriveActive,
+      hintTh: def.controlHintTh,
+    };
+  }
+
+  private buildPerksHudStatus(): PerkHudStatus[] {
+    const actor = this.localActor;
+    return actor.perks.map((id) => {
+      const def = ALL_PERKS_MAP[id];
+      let active = false;
+      let cooldownSec = 0;
+      let ready = true;
+
+      if (id === 'sprint_burst' || id === 'lithe' || id === 'dead_hard') {
+        cooldownSec = Math.ceil(actor.exhaustedTimer);
+        active = id === 'dead_hard' ? actor.enduranceTimer > 0 : actor.sprintBoostTimer > 0;
+        ready =
+          cooldownSec === 0 &&
+          (id !== 'dead_hard' || (actor.health === 'injured' && actor.stance === 'sprint'));
+      } else if (id === 'kindred') {
+        active = this.survivors.some((s) => s.health === 'hooked');
+      } else if (id === 'windows_of_opportunity' || id === 'bond' || id === 'sloppy_butcher' || id === 'jolt') {
+        active = true;
+      } else if (id === 'corrupt_intervention') {
+        active = this.corruptRemaining > 0;
+        cooldownSec = Math.ceil(this.corruptRemaining);
+        ready = active;
+      } else if (id === 'barbecue_and_chilli') {
+        active = this.bbqAuraTimer > 0;
+        cooldownSec = Math.ceil(this.bbqAuraTimer);
+      } else if (id === 'bitter_murmur') {
+        active = this.bitterMurmurTimer > 0;
+        cooldownSec = Math.ceil(this.bitterMurmurTimer);
+      }
+
+      return {
+        id,
+        icon: def.icon,
+        nameEn: def.nameEn,
+        nameTh: def.nameTh,
+        tier: this.getPerkTier(id),
+        active,
+        cooldownSec,
+        ready,
+      };
+    });
+  }
+
+  private lerpAngle(current: number, target: number, factor: number): number {
+    let diff = target - current;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return current + diff * factor;
+  }
+
+  dispose(): void {
+    this.camera.remove(this.killerViewModel.root);
+    disposeObject3D(this.killerViewModel.root);
+    for (const trap of this.bearTraps) {
+      this.scene.remove(trap.mesh);
+      disposeObject3D(trap.mesh);
+    }
+    this.bearTraps = [];
+    for (const h of this.hatchets) {
+      this.scene.remove(h.mesh);
+      disposeObject3D(h.mesh);
+    }
+    this.hatchets = [];
+    for (const s of this.survivors) {
+      s.dispose(this.scene);
+    }
+    this.survivors = [];
+    this.killer.dispose(this.scene);
+    this.vfx.dispose();
+    this.audio.silenceContinuousLoops();
+  }
+}

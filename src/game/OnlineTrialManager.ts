@@ -1,0 +1,1609 @@
+import * as THREE from 'three';
+import type { SpatialAudio } from '../audio/SpatialAudio';
+import { GAME_CONFIG, type GameRole, type KillerId } from '../core/GameConfig';
+import type { ParticleDensity } from '../core/SettingsManager';
+import type {
+  BearTrapEntity,
+  GeneratorEntity,
+  HatchetProjectile,
+  HatchSpotEntity,
+  PlayerCommand,
+  SkillCheckSnapshot,
+  TrialSummary,
+} from '../core/Types';
+import type { CharacterAssetManager, LoadedCharacterAsset } from '../engine/CharacterAssetManager';
+import {
+  createBearTrapModel,
+  createHatchetProjectileModel,
+  createKillerViewModelById,
+  disposeObject3D,
+  type KillerViewModelBundle,
+} from '../engine/ProceduralModels';
+import { KILLER_BY_ID } from '../killers/KillersData';
+import type { MultiplayerClient } from '../net/MultiplayerClient';
+import type {
+  MatchStartPayload,
+  NetActorState,
+  NetGameEvent,
+  NetInputPacket,
+  NetMatchEndPayload,
+  NetWorldSnapshot,
+} from '../net/NetProtocol';
+import { ALL_PERKS_MAP } from '../perks/PerksData';
+import type { ProgressionManager, ScoreFeedEvent } from '../progression/ProgressionManager';
+import type { CollisionWorld } from '../world/CollisionWorld';
+import type { BuiltMap } from '../world/MapBuilder';
+import { lookupZoneName } from '../world/MapLayoutData';
+import { CameraFeelController } from './CameraFeelController';
+import { CharacterActor } from './CharacterActor';
+import type { KillerPowerHud, PerkHudStatus, TrialHudSnapshot } from './TrialManager';
+import { VisualEffects } from './VisualEffects';
+
+interface ActorInterpTrack {
+  prevPos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  prevFacingYaw: number;
+  targetFacingYaw: number;
+  targetFlashlightYaw: number;
+  alpha: number;
+  intervalSec: number;
+}
+
+const EMPTY_SKILLCHECK: SkillCheckSnapshot = {
+  active: false,
+  kind: 'generator',
+  needleDeg: 0,
+  goodStartDeg: 140,
+  goodEndDeg: 198,
+  greatStartDeg: 140,
+  greatEndDeg: 154,
+  feedback: 'none',
+  feedbackTimer: 0,
+};
+
+/**
+ * Phase 9 Online Multiplayer 4v1 Client Trial Controller.
+ * Streams validated player inputs to the Authoritative Node.js Server at 30 Hz,
+ * interpolates remote players smoothly at 60 FPS, runs responsive local prediction
+ * with smooth server reconciliation, and renders full 3D Spatial Audio, VFX & Auras.
+ */
+export class OnlineTrialManager {
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private collision: CollisionWorld;
+  private map: BuiltMap;
+  private audio: SpatialAudio;
+  private progression: ProgressionManager;
+  private net: MultiplayerClient;
+  private vfx: VisualEffects;
+  private onToast: (msg: string, duration?: number) => void;
+
+  public readonly startPayload: MatchStartPayload;
+  private survivors: CharacterActor[] = [];
+  private killer!: CharacterActor;
+  private actorById = new Map<string, CharacterActor>();
+  private interpTracks = new Map<string, ActorInterpTrack>();
+  private localActor!: CharacterActor;
+  private spectateIndex = 0;
+  private killerViewModel: KillerViewModelBundle;
+
+  // World dynamic synced meshes
+  private bearTraps = new Map<string, BearTrapEntity>();
+  private hatchets = new Map<string, HatchetProjectile>();
+
+  // Latest authoritative world snapshot state
+  private lastSnap: NetWorldSnapshot | null = null;
+  private lastSnapReceivedAtMs = 0;
+  private activeHatch: HatchSpotEntity | null = null;
+  private scoreFeed: ScoreFeedEvent[] = [];
+  private nextScoreEventId = 1;
+  private localSkillCheck: SkillCheckSnapshot = { ...EMPTY_SKILLCHECK };
+  private summary: TrialSummary | null = null;
+  private trialFinished = false;
+  private auraDebugOverride = false;
+  private initialLocalItem: import('../items/ItemsData').SurvivorItemId | null = null;
+
+  // Input streaming & reconciliation
+  private inputSeq = 1;
+  private inputSendAccum = 0;
+  private lastSentButtons = '';
+
+  // Camera & audio temps
+  private animClock = 0;
+  private camFeel = new CameraFeelController();
+  private camForward = new THREE.Vector3();
+  private camUp = new THREE.Vector3(0, 1, 0);
+
+  private unsubscribeNet: () => void;
+
+  constructor(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    collision: CollisionWorld,
+    map: BuiltMap,
+    audio: SpatialAudio,
+    assetManager: CharacterAssetManager,
+    progression: ProgressionManager,
+    net: MultiplayerClient,
+    startPayload: MatchStartPayload,
+    customSurvivorTemplate: LoadedCharacterAsset | null,
+    customKillerTemplate: LoadedCharacterAsset | null,
+    onToast: (msg: string, duration?: number) => void,
+  ) {
+    this.scene = scene;
+    this.camera = camera;
+    this.collision = collision;
+    this.map = map;
+    this.audio = audio;
+    this.progression = progression;
+    this.net = net;
+    this.startPayload = startPayload;
+    this.onToast = onToast;
+
+    this.vfx = new VisualEffects(scene);
+    this.vfx.setViewerIsKiller(startPayload.localRole === 'killer');
+
+    this.killerViewModel = createKillerViewModelById(startPayload.killerId);
+    this.killerViewModel.root.visible = startPayload.localRole === 'killer';
+    this.camera.add(this.killerViewModel.root);
+
+    this.resetWorldInteractables();
+    this.spawnActorsFromMeta(assetManager, customSurvivorTemplate, customKillerTemplate);
+
+    this.unsubscribeNet = this.net.subscribe({
+      onSnapshot: (snap, events) => this.handleServerSnapshot(snap, events),
+      onMatchEnd: (payload) => this.handleServerMatchEnd(payload),
+    });
+  }
+
+  private resetWorldInteractables(): void {
+    for (const g of this.map.generators) {
+      g.state = 'incomplete';
+      g.progress = 0;
+      g.regressing = false;
+      g.activeRepairers = 0;
+      g.corruptTimer = 0;
+      if (g.corruptCage) g.corruptCage.visible = false;
+      g.lampLight.color.setHex(0xff7733);
+      g.lampLight.intensity = 1.6;
+      for (const b of g.bulbMeshes) {
+        const m = b.material as THREE.MeshStandardMaterial;
+        m.emissive.setHex(0xff5a1f);
+        m.emissiveIntensity = 0.85;
+      }
+    }
+    for (const h of this.map.hooks) {
+      h.state = 'ready';
+      h.occupantId = null;
+      h.sabotageTimer = 0;
+      h.sabotageProgress = 0;
+      h.mesh.rotation.z = 0;
+      h.lanternLight.intensity = 1.45;
+    }
+    for (const c of this.map.chests) {
+      c.state = 'closed';
+      c.searchProgress = 0;
+      c.lidMesh.rotation.x = 0;
+      c.lidMesh.position.set(0, 0.6, 0);
+    }
+    for (const p of this.map.pallets) {
+      p.state = 'up';
+      p.plankGroup.visible = true;
+      p.plankGroup.rotation.z = -0.14;
+      if (p.colliderId) this.collision.setBoxEnabled(p.colliderId, false);
+    }
+    for (const w of this.map.windows) {
+      w.state = 'open';
+      w.blockedTimer = 0;
+    }
+    for (const gate of this.map.exitGates) {
+      gate.state = 'unpowered';
+      gate.progress = 0;
+      gate.doorMesh.position.y = 2.1;
+      gate.gateLight.color.setHex(0xd93626);
+      gate.gateLight.intensity = 1.4;
+      if (gate.doorColliderId) this.collision.setBoxEnabled(gate.doorColliderId, true);
+      for (const b of gate.statusBulbs) {
+        (b.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.3;
+      }
+    }
+    for (const l of this.map.lockers) {
+      l.state = 'empty';
+      l.occupantId = null;
+      l.leftDoor.rotation.y = 0;
+      l.rightDoor.rotation.y = 0;
+      l.doorAnimTimer = 0;
+    }
+    this.activeHatch = null;
+    this.vfx.setEndgameCollapseIntensity(0);
+    for (const h of this.map.hatchSpots) {
+      h.state = 'hidden';
+      h.mesh.visible = false;
+      if (h.lidMesh) h.lidMesh.rotation.x = 0;
+      if (h.hatchLight) h.hatchLight.intensity = 0;
+      if (h.mistColumn) h.mistColumn.visible = false;
+    }
+  }
+
+  private spawnActorsFromMeta(
+    assetManager: CharacterAssetManager,
+    customSurvivorTemplate: LoadedCharacterAsset | null,
+    customKillerTemplate: LoadedCharacterAsset | null,
+  ): void {
+    let survIdx = 0;
+    for (const meta of this.startPayload.actorMeta) {
+      const spawn =
+        meta.role === 'killer'
+          ? this.map.killerSpawn.clone()
+          : this.map.survivorSpawns[survIdx++ % this.map.survivorSpawns.length].clone();
+      const customClone =
+        meta.role === 'killer'
+          ? customKillerTemplate
+            ? assetManager.cloneAssetInstance(customKillerTemplate)
+            : null
+          : customSurvivorTemplate
+            ? assetManager.cloneAssetInstance(customSurvivorTemplate)
+            : null;
+
+      const jacketColor =
+        meta.role === 'survivor' && meta.id === this.startPayload.localActorId
+          ? this.progression.getEquippedOutfitColor()
+          : meta.jacketColor;
+      const actor = new CharacterActor(
+        this.scene,
+        meta.id,
+        meta.name,
+        meta.role,
+        meta.isBot,
+        spawn,
+        jacketColor,
+        customClone,
+        meta.killerId,
+      );
+      if (meta.role === 'killer') {
+        actor.pitch = -0.04;
+        this.killer = actor;
+      } else {
+        this.survivors.push(actor);
+      }
+
+      this.actorById.set(actor.id, actor);
+      this.interpTracks.set(actor.id, {
+        prevPos: spawn.clone(),
+        targetPos: spawn.clone(),
+        prevFacingYaw: 0,
+        targetFacingYaw: 0,
+        targetFlashlightYaw: 0,
+        alpha: 1,
+        intervalSec: 0.05,
+      });
+
+      if (actor.id === this.startPayload.localActorId) {
+        this.localActor = actor;
+      }
+    }
+  }
+
+  setAuraDebug(_enabled: boolean): void {
+    // Anti-wallhack: Aura Debug is strictly disabled during Online 4v1 Multiplayer matches!
+    this.auraDebugOverride = false;
+  }
+
+  setParticleDensity(density: ParticleDensity): void {
+    this.vfx.setParticleDensity(density);
+  }
+
+  handleSpacePress(): void {
+    if (this.trialFinished) return;
+    this.net.sendAction('space');
+  }
+
+  handleKeyEPress(): void {
+    if (this.trialFinished) return;
+    this.net.sendAction('interact_tap');
+  }
+
+  handleAbilityPress(): void {
+    if (this.trialFinished) return;
+    this.net.sendAction('ability');
+  }
+
+  handleRoleCycleSpectate(): void {
+    if (this.localActor.role === 'survivor' && !this.localActor.isPlayableOnMap()) {
+      this.spectateIndex = (this.spectateIndex + 1) % Math.max(1, this.survivors.length);
+    }
+  }
+
+  // =========================================================================
+  // AUTHORITATIVE SNAPSHOT & EVENT INGESTION
+  // =========================================================================
+  private handleServerSnapshot(snap: NetWorldSnapshot, events: NetGameEvent[]): void {
+    const nowMs = performance.now();
+    const measuredInterval =
+      this.lastSnapReceivedAtMs > 0
+        ? Math.max(0.03, Math.min(0.18, (nowMs - this.lastSnapReceivedAtMs) / 1000))
+        : 0.05;
+    this.lastSnapReceivedAtMs = nowMs;
+    this.lastSnap = snap;
+
+    // 1. Apply Actor States + Update Interpolation Targets
+    for (const s of snap.actors) {
+      const actor = this.actorById.get(s.id);
+      if (!actor) continue;
+      this.applyNetActorMetadata(actor, s);
+
+      const track = this.interpTracks.get(s.id)!;
+      const isLocal = s.id === this.localActor.id;
+
+      if (isLocal) {
+        track.targetPos.set(s.x, s.y, s.z);
+        track.targetFacingYaw = s.facingYaw;
+        track.targetFlashlightYaw = s.flashlightAimYaw;
+        // Snap immediately on big discontinuities (vault / hook / carry / trap / initial spawn)
+        const err = Math.hypot(actor.position.x - s.x, actor.position.z - s.z);
+        if (
+          err > 1.8 ||
+          s.carriedByKiller ||
+          s.health === 'hooked' ||
+          Boolean(s.insideLockerId) ||
+          Boolean(s.trappedInId) ||
+          s.anim === 'vault'
+        ) {
+          actor.position.set(s.x, s.y, s.z);
+        }
+      } else {
+        track.prevPos.copy(actor.position);
+        track.targetPos.set(s.x, s.y, s.z);
+        track.prevFacingYaw = actor.facingYaw;
+        track.targetFacingYaw = s.facingYaw;
+        track.targetFlashlightYaw = s.flashlightAimYaw;
+        track.alpha = 0;
+        track.intervalSec = measuredInterval;
+        // Snap remote actor if teleported (e.g., hooked/unhooked/spawned)
+        if (track.prevPos.distanceTo(track.targetPos) > 4.5) {
+          actor.position.copy(track.targetPos);
+          track.prevPos.copy(track.targetPos);
+          track.alpha = 1;
+        }
+      }
+    }
+
+    // 2. Apply World Interactables (Generators, Pallets, Windows, Hooks, Exit Gates, Lockers, Chests, Hatch)
+    for (const gs of snap.generators) {
+      const g = this.map.generators.find((x) => x.id === gs.id);
+      if (!g) continue;
+      const becameCompleted = g.state !== 'completed' && gs.state === 'completed';
+      g.state = gs.state;
+      g.progress = gs.progress;
+      g.regressing = gs.regressing;
+      g.activeRepairers = gs.activeRepairers;
+      g.corruptTimer = gs.corruptTimer;
+      if (g.corruptCage) g.corruptCage.visible = gs.state === 'blocked';
+      if (becameCompleted) {
+        g.lampLight.color.setHex(0xfff0cc);
+        g.lampLight.intensity = 4.6;
+        for (const b of g.bulbMeshes) {
+          const m = b.material as THREE.MeshStandardMaterial;
+          m.emissive.setHex(0xffdf9e);
+          m.emissiveIntensity = 2.6;
+        }
+      }
+    }
+
+    for (const ps of snap.pallets) {
+      const p = this.map.pallets.find((x) => x.id === ps.id);
+      if (!p) continue;
+      p.state = ps.state;
+      p.plankGroup.visible = ps.state !== 'broken';
+      if (p.colliderId) {
+        this.collision.setBoxEnabled(p.colliderId, ps.state === 'dropped');
+      }
+    }
+
+    for (const ws of snap.windows) {
+      const w = this.map.windows.find((x) => x.id === ws.id);
+      if (!w) continue;
+      w.state = ws.state;
+      w.blockedTimer = ws.blockedTimer;
+    }
+
+    for (const hs of snap.hooks) {
+      const h = this.map.hooks.find((x) => x.id === hs.id);
+      if (!h) continue;
+      h.state = hs.state;
+      h.occupantId = hs.occupantId;
+      h.sabotageTimer = hs.sabotageTimer;
+      const broken = hs.state === 'sabotaged' || hs.state === 'consumed';
+      h.mesh.rotation.z = hs.state === 'consumed' ? 0.78 : hs.state === 'sabotaged' ? 0.72 : 0;
+      h.lanternLight.intensity = broken ? 0 : 1.45;
+    }
+
+    for (const es of snap.exitGates) {
+      const gate = this.map.exitGates.find((x) => x.id === es.id);
+      if (!gate) continue;
+      gate.state = es.state;
+      gate.progress = es.progress;
+      if (gate.doorColliderId) {
+        this.collision.setBoxEnabled(gate.doorColliderId, es.state !== 'open');
+      }
+      if (es.state === 'open') {
+        gate.gateLight.color.setHex(0x52ff8a);
+        gate.gateLight.intensity = 3.8;
+      } else if (es.state === 'powered') {
+        gate.gateLight.color.setHex(0xff5030);
+        gate.gateLight.intensity = 3.2;
+      }
+    }
+
+    for (const ls of snap.lockers) {
+      const l = this.map.lockers.find((x) => x.id === ls.id);
+      if (!l) continue;
+      l.state = ls.state;
+      l.occupantId = ls.occupantId;
+      l.doorAnimTimer = ls.doorAnimTimer;
+    }
+
+    for (const cs of snap.chests) {
+      const c = this.map.chests.find((x) => x.id === cs.id);
+      if (!c) continue;
+      c.state = cs.state;
+      c.searchProgress = cs.searchProgress;
+    }
+
+    // Hatch sync
+    this.activeHatch = null;
+    for (const hs of this.map.hatchSpots) {
+      if (snap.activeHatchId && hs.id === snap.activeHatchId) {
+        hs.state = snap.activeHatchState;
+        hs.mesh.visible = snap.activeHatchState !== 'hidden';
+        this.activeHatch = hs;
+      } else {
+        hs.state = 'hidden';
+        hs.mesh.visible = false;
+      }
+    }
+
+    // Bear Traps sync
+    for (const ts of snap.bearTraps) {
+      let trap = this.bearTraps.get(ts.id);
+      if (!trap) {
+        const built = createBearTrapModel();
+        this.scene.add(built.group);
+        trap = {
+          id: ts.id,
+          position: new THREE.Vector3(ts.x, 0, ts.z),
+          state: ts.state,
+          trappedSurvivorId: ts.trappedSurvivorId,
+          disarmProgress: 0,
+          escapeProgress: 0,
+          mesh: built.group,
+          leftJaw: built.leftJaw,
+          rightJaw: built.rightJaw,
+          auraMesh: built.auraMesh,
+        };
+        this.bearTraps.set(ts.id, trap);
+      }
+      trap.state = ts.state;
+      trap.trappedSurvivorId = ts.trappedSurvivorId;
+      trap.position.set(ts.x, 0, ts.z);
+      trap.mesh.position.set(ts.x, 0, ts.z);
+      trap.mesh.visible = ts.state !== 'carried';
+    }
+
+    // Flying Huntress Hatchets sync
+    const liveHatchetIds = new Set<string>();
+    for (const hs of snap.hatchets) {
+      liveHatchetIds.add(hs.id);
+      let proj = this.hatchets.get(hs.id);
+      if (!proj) {
+        const mesh = createHatchetProjectileModel();
+        mesh.position.set(hs.x, hs.y, hs.z);
+        mesh.rotation.y = Math.atan2(hs.vx, hs.vz);
+        this.scene.add(mesh);
+        proj = {
+          id: hs.id,
+          position: new THREE.Vector3(hs.x, hs.y, hs.z),
+          velocity: new THREE.Vector3(hs.vx, hs.vy, hs.vz),
+          age: 0,
+          mesh,
+        };
+        this.hatchets.set(hs.id, proj);
+      } else {
+        proj.position.set(hs.x, hs.y, hs.z);
+        proj.velocity.set(hs.vx, hs.vy, hs.vz);
+        proj.mesh.position.copy(proj.position);
+      }
+    }
+    for (const [id, proj] of this.hatchets.entries()) {
+      if (!liveHatchetIds.has(id)) {
+        this.scene.remove(proj.mesh);
+        disposeObject3D(proj.mesh);
+        this.hatchets.delete(id);
+      }
+    }
+
+    // Authoritative Skill Check sync (preserve smooth 60 FPS client needle progression without snapback!)
+    const prevScActive = this.localSkillCheck.active;
+    const prevNeedle = this.localSkillCheck.needleDeg;
+    this.localSkillCheck = { ...snap.localSkillCheck };
+    if (prevScActive && this.localSkillCheck.active && Math.abs(prevNeedle - snap.localSkillCheck.needleDeg) < 28) {
+      this.localSkillCheck.needleDeg = Math.max(prevNeedle, snap.localSkillCheck.needleDeg);
+    }
+
+    // 3. Process Reliable One-Shot Audio, VFX, Toast & BP Events
+    for (const ev of events) {
+      this.processGameEvent(ev);
+    }
+  }
+
+  private applyNetActorMetadata(actor: CharacterActor, s: NetActorState): void {
+    const prevAnim = actor.activeAnim;
+    const prevActionLock = actor.actionLockTimer;
+    const prevAttackCd = actor.attackCooldownTimer;
+    const prevHatchets = actor.hatchets;
+
+    actor.name = s.name;
+    actor.isBot = s.isBot;
+    if (actor.id === this.localActor.id && this.initialLocalItem === null) {
+      this.initialLocalItem = s.equippedItem;
+    }
+
+    actor.speed = s.speed;
+    actor.stance = s.stance;
+    actor.setAnimState(s.anim);
+    if (s.anim === 'pallet_drop' && prevAnim !== 'pallet_drop') {
+      actor.triggerPalletDropAnim();
+    }
+    actor.health = s.health;
+    actor.hookStages = s.hookStages;
+    actor.hookStageTimer = s.hookStageTimer;
+    actor.bleedoutTimer = s.bleedoutTimer;
+    actor.recoverProgress = s.recoverProgress;
+    actor.healProgress = s.healProgress;
+    actor.wiggleProgress = s.wiggleProgress;
+    actor.antiCampProgress = s.antiCampProgress;
+    actor.hookAttemptProgress = s.hookAttemptProgress ?? 0;
+    actor.sacrificeTimer = s.sacrificeTimer ?? 0;
+    actor.equippedItem = s.equippedItem;
+    actor.itemCharges = s.itemCharges;
+    actor.itemMaxCharges = s.itemMaxCharges;
+    actor.perks = [...s.perks];
+    actor.exhaustedTimer = s.exhaustedTimer;
+    actor.sprintBoostTimer = s.sprintBoostTimer;
+    actor.enduranceTimer = s.enduranceTimer;
+    actor.mangledTimer = s.mangledTimer;
+    actor.blindProgress = s.blindProgress;
+    actor.blindTimer = s.blindTimer;
+    actor.flashlightActive = s.flashlightActive;
+    actor.flashlightAimYaw = s.flashlightAimYaw;
+    actor.mapChanneling = s.mapChanneling;
+    actor.keyChanneling = s.keyChanneling;
+    actor.carriedByKiller = s.carriedByKiller;
+    actor.carryingSurvivorId = s.carryingSurvivorId;
+    actor.hookedOnId = s.hookedOnId;
+    actor.insideLockerId = s.insideLockerId;
+    actor.trappedInId = s.trappedInId;
+    if (typeof s.hitSpeedBoostTimer === 'number') {
+      actor.hitSpeedBoostTimer = s.hitSpeedBoostTimer;
+    }
+    actor.attackLungeTimer = s.attackLungeTimer;
+    if (s.attackCooldownTimer > prevAttackCd + 0.15) {
+      actor.attackHitLanded = s.attackCooldownTimer > GAME_CONFIG.ATTACK_MISS_COOLDOWN + 0.2;
+    } else if (s.attackLungeTimer > 0) {
+      actor.attackHitLanded = false;
+    }
+    actor.attackCooldownTimer = s.attackCooldownTimer;
+    actor.stunTimer = s.stunTimer;
+    if (s.actionLockTimer > prevActionLock + 0.12) {
+      actor.actionLockTotalDuration = Math.max(0.35, s.actionLockTimer);
+    }
+    actor.actionLockTimer = s.actionLockTimer;
+    actor.actionLockKind = s.actionLockKind;
+    actor.inChase = s.inChase;
+    actor.bloodlustTier = s.bloodlustTier;
+    actor.activityLabel = s.activityLabel;
+
+    actor.trapsCarried = s.trapsCarried;
+    actor.trapPlaceProgress = s.trapPlaceProgress;
+    actor.isCloaked = s.isCloaked;
+    actor.cloakChannelProgress = s.cloakChannelProgress;
+    actor.cloakChannelTarget = s.cloakChannelTarget;
+    actor.uncloakBoostTimer = s.uncloakBoostTimer;
+    actor.hatchets = s.hatchets;
+    if (actor.id === this.localActor.id && actor.role === 'killer' && actor.killerId === 'huntress' && s.hatchets < prevHatchets) {
+      this.camFeel.triggerHatchetRecoil();
+    }
+    actor.hatchetMax = s.hatchetMax;
+    actor.hatchetWindup = s.hatchetWindup;
+    actor.hatchetWinding = s.hatchetWinding;
+    actor.chainsawCharge = s.chainsawCharge;
+    actor.chainsawSprinting = s.chainsawSprinting;
+    actor.overdriveCharge = s.overdriveCharge;
+    actor.overdriveTimer = s.overdriveTimer;
+    actor.chainsawBumpTimer = s.chainsawBumpTimer;
+
+    // Sync Wraith cloak opacity smoothly!
+    if (actor.role === 'killer' && actor.killerId === 'wraith') {
+      let opacity = actor.isCloaked ? 0.14 : 1.0;
+      if (actor.cloakChannelTarget === 'cloak') {
+        opacity = 1.0 - actor.cloakChannelProgress * 0.86;
+      } else if (actor.cloakChannelTarget === 'uncloak') {
+        opacity = 0.14 + actor.cloakChannelProgress * 0.86;
+      }
+      actor.setCloakOpacity(opacity);
+    }
+  }
+
+  private processGameEvent(ev: NetGameEvent): void {
+    switch (ev.type) {
+      case 'toast':
+        this.onToast(ev.message, ev.duration ?? 2.6);
+        break;
+      case 'anticheat_notice':
+        this.onToast(`🛡️ Server Anti-Cheat: ${ev.reason}`, 3.0);
+        break;
+      case 'bp_award':
+        this.scoreFeed.unshift({
+          id: this.nextScoreEventId++,
+          category: ev.category,
+          labelTh: ev.labelTh,
+          amount: ev.amount,
+          age: 0,
+        });
+        if (this.scoreFeed.length > 5) this.scoreFeed.pop();
+        break;
+      case 'loud_noise': {
+        const visible = ev.notifyAll || this.startPayload.localRole === 'killer';
+        this.vfx.spawnLoudNoise(ev.x, ev.y, ev.z, ev.reason, visible);
+        if (visible) this.audio.playLoudNoisePing({ x: ev.x, y: ev.y, z: ev.z });
+        break;
+      }
+      case 'scratch_mark':
+        this.vfx.spawnScratchMark(ev.x, ev.z);
+        break;
+      case 'blood_pool':
+        this.vfx.spawnBloodPool(ev.x, ev.z);
+        break;
+      case 'blood_spray':
+        this.vfx.spawnBloodSpray(ev.x, ev.y, ev.z, ev.count);
+        break;
+      case 'gen_sparks':
+        this.vfx.spawnGeneratorSparks(ev.x, ev.y, ev.z, ev.count, ev.explosion);
+        break;
+      case 'wood_splinters':
+        this.vfx.spawnWoodSplinters(ev.x, ev.y, ev.z, ev.count);
+        break;
+      case 'cloak_smoke':
+        this.vfx.spawnCloakSmoke(ev.x, ev.y, ev.z, ev.uncloaking, ev.count);
+        break;
+      case 'entity_sacrifice':
+        this.vfx.spawnEntitySacrificeBurst(ev.x, ev.z);
+        break;
+      case 'hook_bubble':
+        this.vfx.spawnHookBubble(ev.x, ev.y, ev.z);
+        break;
+      case 'entity_claw_impulse': {
+        const target = this.actorById.get(ev.actorId);
+        if (target) {
+          if (ev.isStab) {
+            target.entityStabImpulse = 1.0;
+            target.triggerHitFlinch();
+          } else {
+            target.entityPushbackImpulse = 1.0;
+          }
+        }
+        break;
+      }
+      case 'sfx':
+        this.playSyncedSfx(ev);
+        break;
+    }
+  }
+
+  private playSyncedSfx(ev: Extract<NetGameEvent, { type: 'sfx' }>): void {
+    const pos = ev.x !== undefined && ev.z !== undefined ? { x: ev.x, y: ev.y ?? 1.0, z: ev.z } : null;
+    const listenActor = this.getFocusSurvivor() ?? this.localActor;
+    const dist = pos ? Math.hypot(listenActor.position.x - pos.x, listenActor.position.z - pos.z) : 0;
+    const isSelf = ev.sourceActorId === this.localActor.id;
+    const isLocalKiller = this.localActor.role === 'killer';
+    const attenScale = typeof ev.atten === 'number' ? Math.max(0.05, Math.min(1, ev.atten)) : 1;
+
+    switch (ev.kind) {
+      case 'footstep': {
+        const role: GameRole = ev.str === 'killer' ? 'killer' : 'survivor';
+        const maxD = role === 'killer' ? 22 : 16;
+        const atten = isSelf ? 1 : Math.max(0, 1 - dist / maxD);
+        if (atten > 0.04) {
+          this.audio.playFootstep(role, Boolean(ev.flag), Boolean(ev.flag2), atten, isSelf ? null : pos);
+        }
+        break;
+      }
+      case 'weapon_slash':
+        this.audio.playWeaponSlash(Boolean(ev.flag), isLocalKiller ? null : pos);
+        break;
+      case 'scream':
+        this.audio.playSurvivorScream(Math.max(0.35, 1 - dist / 48) * attenScale, pos, Boolean(ev.flag));
+        break;
+      case 'pallet_slam':
+        this.audio.playPalletSlam(Boolean(ev.flag), pos);
+        break;
+      case 'vault_scuff':
+        this.audio.playVaultScuff(Boolean(ev.flag), pos);
+        break;
+      case 'gen_complete':
+        this.audio.playGeneratorComplete(pos);
+        break;
+      case 'gate_powered':
+        this.audio.playExitGatePowered();
+        break;
+      case 'egc_start':
+        this.audio.playEndgameCollapseStart();
+        break;
+      case 'hatch_spawn':
+        this.audio.playHatchSpawn();
+        break;
+      case 'hatch_close':
+        this.audio.playHatchSlamClose(pos);
+        break;
+      case 'self_unhook':
+        if (dist < 28 || !pos) this.audio.playSelfUnhookSuccess();
+        break;
+      case 'chest_open':
+        if (dist < 18 || !pos) this.audio.playChestOpen();
+        break;
+      case 'hook_sabotage':
+        this.audio.playHookSabotage(pos);
+        break;
+      case 'flashlight_blind':
+        if (dist < 20 || !pos || isLocalKiller) this.audio.playFlashlightBlind();
+        break;
+      case 'dead_hard':
+        if (dist < 18 || !pos) this.audio.playDeadHardShield();
+        break;
+      case 'sprint_burst':
+        this.audio.playSprintBurstWhoosh();
+        break;
+      case 'bear_trap_set':
+        this.audio.playBearTrapSet(Math.max(0.2, 1 - dist / 30) * attenScale, isLocalKiller ? null : pos);
+        break;
+      case 'bear_trap_snap':
+        this.audio.playBearTrapSnap(Math.max(0.35, 1 - dist / 40) * attenScale, pos);
+        break;
+      case 'wailing_bell':
+        this.audio.playWailingBell(Boolean(ev.flag), Math.max(0.2, 1 - dist / 38) * attenScale, isLocalKiller ? null : pos);
+        break;
+      case 'hatchet_ready':
+        this.audio.playHatchetWindupReady();
+        break;
+      case 'hatchet_throw':
+        this.audio.playHatchetThrow(Math.max(0.15, 1 - dist / 34) * attenScale, isLocalKiller ? null : pos);
+        break;
+      case 'hatchet_hit':
+        this.audio.playHatchetHit(Boolean(ev.flag), Math.max(0.12, 1 - dist / 30) * attenScale, pos);
+        break;
+      case 'chainsaw_pulse':
+        this.audio.playChainsawPulse(ev.num ?? 1, Boolean(ev.flag), Math.max(0.1, 1 - dist / 34) * attenScale, isLocalKiller ? null : pos);
+        break;
+      case 'chainsaw_bump':
+        this.audio.playChainsawBump(isLocalKiller ? null : pos);
+        break;
+      case 'overdrive':
+        if (isLocalKiller || dist < 24 || !pos) this.audio.playOverdriveActivate();
+        break;
+      case 'explosion':
+        this.audio.playExplosion(Math.max(0.15, 1 - dist / 42) * attenScale, pos);
+        break;
+      case 'entity_roar':
+        this.audio.playEntitySacrificeRoar(pos);
+        break;
+      case 'hook_impale':
+        this.audio.playHookImpale(pos);
+        break;
+      case 'unhook_lift':
+        this.audio.playUnhookLift(pos);
+        break;
+      case 'entity_stage2':
+        this.audio.playEntityStage2Summon(pos);
+        break;
+      case 'entity_stab':
+        this.audio.playEntityClawStab(pos);
+        break;
+      case 'hook_strain':
+        this.audio.playHookAttemptStrain(Boolean(ev.flag), pos);
+        break;
+      case 'skillcheck_warn':
+        this.audio.playSkillCheckWarning();
+        break;
+      case 'skillcheck_result':
+        this.audio.playSkillCheckResult((ev.str as 'great' | 'good' | 'miss') ?? 'good');
+        break;
+    }
+  }
+
+  private handleServerMatchEnd(payload: NetMatchEndPayload): void {
+    if (this.trialFinished) return;
+    this.trialFinished = true;
+
+    const progressionReward = this.progression.recordTrialCompletion({
+      role: payload.playerRole,
+      categoryTotals: payload.categoryTotals,
+      escaped: payload.localEscaped,
+      sacrificedCount: payload.sacrificedCount,
+      gensCompleted: payload.gensCompleted,
+      totalHooks: payload.totalHooks,
+      mode: 'online',
+      killerId: payload.killerId,
+      isVictory: payload.isVictory,
+      outcomeTitleTh: payload.outcomeTitleTh,
+      escapedCount: payload.escapedCount,
+    });
+
+    if (payload.playerRole === 'survivor') {
+      this.progression.resolveMatchItemInventory({
+        broughtItem: this.initialLocalItem ?? 'none',
+        finalItem: payload.localEquippedItem ?? this.localActor.equippedItem,
+        escaped: payload.localEscaped,
+        depleted: Boolean(payload.localItemDepleted),
+      });
+    }
+
+    this.summary = {
+      finished: true,
+      playerRole: payload.playerRole,
+      killerId: payload.killerId,
+      outcomeTitleTh: payload.outcomeTitleTh,
+      outcomeSubtitleTh: payload.outcomeSubtitleTh,
+      isVictory: payload.isVictory,
+      escapedCount: payload.escapedCount,
+      sacrificedCount: payload.sacrificedCount,
+      hatchEscaped: payload.hatchEscaped,
+      egcTriggered: payload.egcTriggered,
+      egcKills: payload.egcKills,
+      gensCompleted: payload.gensCompleted,
+      totalHooks: payload.totalHooks,
+      palletStuns: payload.palletStuns,
+      durationSeconds: payload.durationSeconds,
+      survivors: payload.survivors,
+      progression: progressionReward,
+    };
+  }
+
+  // =========================================================================
+  // 60 FPS CLIENT UPDATE (INPUT STREAMING, PREDICTION, INTERPOLATION & RENDER)
+  // =========================================================================
+  update(dt: number, localCmd: PlayerCommand, playAudio = true): TrialHudSnapshot {
+    this.animClock += dt;
+
+    // Smoothly step visual choreography timers at 60+ FPS between 20 Hz server snapshots!
+    for (const actor of this.actorById.values()) {
+      if (actor.attackLungeTimer > 0) actor.attackLungeTimer = Math.max(0, actor.attackLungeTimer - dt);
+      if (actor.attackCooldownTimer > 0) actor.attackCooldownTimer = Math.max(0, actor.attackCooldownTimer - dt);
+      if (actor.actionLockTimer > 0) actor.actionLockTimer = Math.max(0, actor.actionLockTimer - dt);
+      if (actor.stunTimer > 0) actor.stunTimer = Math.max(0, actor.stunTimer - dt);
+      if (actor.chainsawBumpTimer > 0) actor.chainsawBumpTimer = Math.max(0, actor.chainsawBumpTimer - dt);
+      if (actor.hitSpeedBoostTimer > 0) actor.hitSpeedBoostTimer = Math.max(0, actor.hitSpeedBoostTimer - dt);
+      if (actor.sacrificeTimer > 0) actor.sacrificeTimer = Math.min(4.2, actor.sacrificeTimer + dt);
+    }
+
+    // Age floating BP feed
+    for (let i = this.scoreFeed.length - 1; i >= 0; i--) {
+      this.scoreFeed[i].age += dt;
+      if (this.scoreFeed[i].age >= 3.2) this.scoreFeed.splice(i, 1);
+    }
+
+    // 1. Instant 0ms local camera look
+    if (!this.trialFinished) {
+      this.localActor.yaw -= localCmd.lookDeltaX;
+      this.localActor.pitch -= localCmd.lookDeltaY;
+      const minP = this.localActor.role === 'killer' ? -1.15 : -1.1;
+      const maxP = this.localActor.role === 'killer' ? 1.15 : 0.45;
+      this.localActor.pitch = Math.max(minP, Math.min(maxP, this.localActor.pitch));
+
+      // Stream input packets to server at 30 Hz (or immediately on button press/release!)
+      const btnSig = `${localCmd.moveForward},${localCmd.moveRight},${localCmd.sprint},${localCmd.crouch},${localCmd.interact},${localCmd.secondaryAction},${localCmd.useItem},${localCmd.attack}`;
+      this.inputSendAccum += dt;
+      if (this.inputSendAccum >= 1 / 30 || btnSig !== this.lastSentButtons) {
+        this.inputSendAccum = 0;
+        this.lastSentButtons = btnSig;
+        const pkt: NetInputPacket = {
+          seq: this.inputSeq++,
+          yaw: this.localActor.yaw,
+          pitch: this.localActor.pitch,
+          moveForward: localCmd.moveForward,
+          moveRight: localCmd.moveRight,
+          sprint: localCmd.sprint,
+          crouch: localCmd.crouch,
+          interact: localCmd.interact,
+          secondary: localCmd.secondaryAction,
+          useItem: localCmd.useItem,
+          attack: localCmd.attack,
+        };
+        this.net.sendInput(pkt);
+      }
+
+      // Lightweight local movement prediction + smooth authoritative reconciliation
+      this.predictAndReconcileLocalActor(dt, localCmd);
+    }
+
+    // 2. Smoothly interpolate remote actors (other humans + AI bots) at 60 FPS!
+    for (const [id, actor] of this.actorById.entries()) {
+      if (id === this.localActor.id) {
+        if (actor.flashlightActive) {
+          actor.flashlightAimYaw = actor.yaw + Math.PI;
+        }
+        continue;
+      }
+      const track = this.interpTracks.get(id);
+      if (!track) continue;
+      track.alpha = Math.min(1, track.alpha + dt / Math.max(0.03, track.intervalSec));
+      actor.position.lerpVectors(track.prevPos, track.targetPos, track.alpha);
+      actor.facingYaw = this.lerpAngle(track.prevFacingYaw, track.targetFacingYaw, track.alpha);
+      actor.flashlightAimYaw = this.lerpAngle(actor.flashlightAimYaw, track.targetFlashlightYaw, Math.min(1, dt * 16));
+    }
+
+    // 3. Smoothly advance local Skill Check needle at 60 FPS between 20 Hz server ticks
+    if (this.localSkillCheck.active) {
+      const needleSpeed = this.localSkillCheck.kind === 'struggle' ? 245 : 280;
+      this.localSkillCheck.needleDeg = Math.min(358, this.localSkillCheck.needleDeg + needleSpeed * dt);
+    }
+
+    // 4. Smoothly animate world objects, Entity legs, Hatchets & EGC ground cracks
+    this.updateWorldAnimations(dt);
+    this.updateAuras();
+
+    // 5. Update 3D character meshes, camera & VFX
+    const isLocalKillerFPS = this.localActor.role === 'killer';
+    for (const s of this.survivors) {
+      s.updateVisuals(dt, false, s.id === this.localActor.id);
+    }
+    this.killer.updateVisuals(dt, isLocalKillerFPS, isLocalKillerFPS);
+    this.updateCamera(dt);
+    this.vfx.update(dt, this.camera);
+
+    // 6. Sync 3D Spatial Audio Listener & continuous ambient/terror/chase/hatch/lullaby loops
+    this.camera.getWorldDirection(this.camForward);
+    this.camUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+    this.audio.updateListener(this.camera.position, this.camForward, this.camUp);
+
+    const focusSurv = this.getFocusSurvivor();
+    const terrorIntensity = this.computeTerrorIntensity(focusSurv);
+    const nearestGen = this.getNearestGeneratorAudioInfo(focusSurv ? focusSurv.position : this.localActor.position);
+    const openHatchDist =
+      this.activeHatch && this.activeHatch.state === 'open'
+        ? Math.hypot(
+            (focusSurv ? focusSurv.position.x : this.localActor.position.x) - this.activeHatch.position.x,
+            (focusSurv ? focusSurv.position.z : this.localActor.position.z) - this.activeHatch.position.z,
+          )
+        : 999;
+    const egcActive = Boolean(this.lastSnap?.egcActive);
+    const egcRemaining = this.lastSnap?.egcRemaining ?? GAME_CONFIG.ENDGAME_COLLAPSE_SECONDS;
+    const egcUrgency = egcActive ? Math.max(0, Math.min(1, 1 - egcRemaining / GAME_CONFIG.ENDGAME_COLLAPSE_SECONDS)) : 0;
+    const localInChase =
+      this.localActor.role === 'killer'
+        ? this.killer.inChase
+        : Boolean(focusSurv && focusSurv.inChase);
+    const huntressLullabyDist =
+      this.killer.killerId === 'huntress' && focusSurv
+        ? Math.hypot(focusSurv.position.x - this.killer.position.x, focusSurv.position.z - this.killer.position.z)
+        : 999;
+
+    if (playAudio && !this.trialFinished) {
+      this.audio.update(dt, {
+        nearestGenDistance: nearestGen.distance,
+        nearestGenProgress: nearestGen.progress,
+        nearestGenPos: nearestGen.pos,
+        nearestGenRegressing: nearestGen.regressing,
+        terrorIntensity,
+        inChase: localInChase,
+        openHatchDistance: openHatchDist,
+        openHatchPos:
+          this.activeHatch && this.activeHatch.state === 'open'
+            ? { x: this.activeHatch.position.x, y: 0.4, z: this.activeHatch.position.z }
+            : null,
+        egcUrgency,
+        huntressLullabyDist,
+        huntressPos:
+          this.killer.killerId === 'huntress' ? { x: this.killer.position.x, y: 1.75, z: this.killer.position.z } : null,
+      });
+    }
+
+    return this.buildHudSnapshot(terrorIntensity, huntressLullabyDist, focusSurv);
+  }
+
+  private predictAndReconcileLocalActor(dt: number, cmd: PlayerCommand): void {
+    const actor = this.localActor;
+    const track = this.interpTracks.get(actor.id);
+    if (!track) return;
+
+    const lockedOnServer =
+      !actor.isPlayableOnMap() ||
+      actor.health === 'hooked' ||
+      actor.carriedByKiller ||
+      Boolean(actor.insideLockerId) ||
+      Boolean(actor.trappedInId) ||
+      actor.stunTimer > 0 ||
+      actor.actionLockTimer > 0 ||
+      actor.activeAnim === 'vault' ||
+      actor.chainsawBumpTimer > 0 ||
+      actor.chainsawSprinting ||
+      actor.attackLungeTimer > 0;
+
+    if (!lockedOnServer && actor.speed > 0.05) {
+      const sinY = Math.sin(actor.yaw);
+      const cosY = Math.cos(actor.yaw);
+      let mx = -sinY * cmd.moveForward + cosY * cmd.moveRight;
+      let mz = -cosY * cmd.moveForward - sinY * cmd.moveRight;
+      const mag = Math.hypot(mx, mz);
+      if (mag > 0.01) {
+        mx /= mag;
+        mz /= mag;
+        actor.position.x += mx * actor.speed * dt;
+        actor.position.z += mz * actor.speed * dt;
+        this.collision.resolveMovement(
+          actor.position,
+          actor.role === 'killer' ? GAME_CONFIG.KILLER_RADIUS : GAME_CONFIG.SURVIVOR_RADIUS,
+          actor.role === 'killer' ? GAME_CONFIG.KILLER_HEIGHT : GAME_CONFIG.SURVIVOR_HEIGHT,
+        );
+        if (actor.role === 'survivor') {
+          actor.facingYaw = this.lerpAngle(actor.facingYaw, Math.atan2(mx, mz), Math.min(1, dt * 14));
+        }
+      }
+    }
+
+    if (actor.role === 'killer') {
+      actor.facingYaw = actor.yaw + Math.PI;
+    }
+
+    // Smooth authoritative pull toward server state (stronger when locked or stationary)
+    const pullRate = lockedOnServer ? 22 : 11;
+    const factor = Math.min(1, dt * pullRate);
+    actor.position.x += (track.targetPos.x - actor.position.x) * factor;
+    actor.position.y += (track.targetPos.y - actor.position.y) * Math.min(1, dt * 20);
+    actor.position.z += (track.targetPos.z - actor.position.z) * factor;
+  }
+
+  private updateWorldAnimations(dt: number): void {
+    // Generators pistons & lights
+    for (let i = 0; i < this.map.generators.length; i++) {
+      const gen = this.map.generators[i];
+      const pistonSpeed = gen.state === 'completed' ? 14 : 2.2 + gen.progress * 9.5;
+      for (let p = 0; p < gen.pistons.length; p++) {
+        gen.pistons[p].position.y = 1.22 + Math.sin(this.animClock * pistonSpeed + i + p * 1.4) * 0.045;
+      }
+      if (gen.state === 'incomplete') {
+        gen.lampLight.intensity = 1.4 + gen.progress * 1.4 + Math.sin(this.animClock * (4.5 + gen.progress * 6) + i) * 0.25;
+      }
+    }
+
+    // Stage 2 Hook Entity Spider Legs (anchored to hookPoint, reactive to claw stab & pushback!)
+    const stage2Hooks: Array<{
+      id: string;
+      x: number;
+      z: number;
+      progress: number;
+      stabFlash: number;
+      pushback: number;
+    }> = [];
+    for (const s of this.survivors) {
+      if (s.health === 'hooked' && s.hookStages === 2 && s.sacrificeTimer <= 0 && s.hookedOnId) {
+        const hk = this.map.hooks.find((h) => h.id === s.hookedOnId);
+        if (hk) {
+          stage2Hooks.push({
+            id: hk.id,
+            x: hk.hookPoint.x,
+            z: hk.hookPoint.z,
+            progress: 1 - s.hookStageTimer / GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS,
+            stabFlash: s.entityStabImpulse,
+            pushback: s.entityPushbackImpulse,
+          });
+        }
+      }
+    }
+    this.vfx.syncHookStage2EntityLegs(stage2Hooks);
+
+    // Pallets slam smooth rotation
+    for (const pal of this.map.pallets) {
+      if (pal.state === 'broken') continue;
+      const targetRotZ = pal.state === 'dropped' ? -Math.PI * 0.5 : -0.14;
+      pal.plankGroup.rotation.z += (targetRotZ - pal.plankGroup.rotation.z) * Math.min(1, dt * 16);
+    }
+
+    // Exit Gate bulbs & sliding doors
+    for (const gate of this.map.exitGates) {
+      for (let i = 0; i < gate.statusBulbs.length; i++) {
+        const threshold = (i + 1) * 0.25;
+        const mat = gate.statusBulbs[i].material as THREE.MeshStandardMaterial;
+        mat.emissiveIntensity = gate.progress >= threshold ? 2.6 : gate.state === 'powered' ? 0.55 : 0.15;
+      }
+      if (gate.state === 'open') {
+        gate.doorMesh.position.y += (6.2 - gate.doorMesh.position.y) * Math.min(1, dt * 2.5);
+      }
+    }
+
+    // Locker doors
+    for (const lock of this.map.lockers) {
+      if (lock.doorAnimTimer && lock.doorAnimTimer > 0) {
+        lock.doorAnimTimer = Math.max(0, lock.doorAnimTimer - dt);
+        const swing = Math.sin((lock.doorAnimTimer / 0.65) * Math.PI) * 1.1;
+        lock.leftDoor.rotation.y = -swing;
+        lock.rightDoor.rotation.y = swing;
+      } else {
+        lock.leftDoor.rotation.y = 0;
+        lock.rightDoor.rotation.y = 0;
+      }
+    }
+
+    // Chest lids
+    for (const c of this.map.chests) {
+      if (c.state === 'opened') {
+        c.lidMesh.rotation.x += (-1.35 - c.lidMesh.rotation.x) * Math.min(1, dt * 8);
+        c.lidMesh.position.y = 0.72;
+        c.lidMesh.position.z = -0.25;
+      }
+    }
+
+    // Bear Trap jaws
+    for (const trap of this.bearTraps.values()) {
+      if (trap.state === 'carried') continue;
+      const targetJawX = trap.state === 'armed' ? -Math.PI * 0.45 : -0.16;
+      trap.leftJaw.rotation.x += (targetJawX - trap.leftJaw.rotation.x) * Math.min(1, dt * 16);
+      trap.rightJaw.rotation.x += (targetJawX - trap.rightJaw.rotation.x) * Math.min(1, dt * 16);
+    }
+
+    // Interpolate flying Hatchets smoothly between snapshots
+    for (const h of this.hatchets.values()) {
+      h.velocity.y -= 9.8 * dt;
+      h.position.addScaledVector(h.velocity, dt);
+      h.mesh.position.copy(h.position);
+      h.mesh.rotation.x -= dt * 19;
+    }
+
+    // Hatch mist & lid
+    if (this.activeHatch) {
+      const isOpen = this.activeHatch.state === 'open';
+      if (this.activeHatch.lidMesh) {
+        const targetRot = isOpen ? -Math.PI * 0.58 : 0;
+        this.activeHatch.lidMesh.rotation.x += (targetRot - this.activeHatch.lidMesh.rotation.x) * Math.min(1, dt * 8);
+      }
+      if (this.activeHatch.mistColumn) {
+        this.activeHatch.mistColumn.visible = isOpen;
+        if (isOpen) this.activeHatch.mistColumn.rotation.y += dt * 1.2;
+      }
+      if (this.activeHatch.hatchLight) {
+        this.activeHatch.hatchLight.intensity = isOpen ? 2.4 + Math.sin(this.animClock * 5) * 0.45 : 0;
+      }
+    }
+
+    // Endgame Collapse ground cracks
+    if (this.lastSnap?.egcActive) {
+      const elapsedFrac = 1 - this.lastSnap.egcRemaining / GAME_CONFIG.ENDGAME_COLLAPSE_SECONDS;
+      this.vfx.setEndgameCollapseIntensity(0.08 + elapsedFrac * 0.92);
+    } else {
+      this.vfx.setEndgameCollapseIntensity(0);
+    }
+  }
+
+  private updateAuras(): void {
+    const isKiller = this.startPayload.localRole === 'killer';
+    const localSurv = !isKiller ? this.localActor : null;
+    const mapActive = Boolean(localSurv?.mapChanneling);
+    const keyActive = Boolean(localSurv?.keyChanneling);
+    const hasWOO = Boolean(localSurv?.hasPerk('windows_of_opportunity'));
+    const hasBond = Boolean(localSurv?.hasPerk('bond'));
+    const hookedSurvs = this.survivors.filter((s) => s.health === 'hooked');
+    const kindredActive =
+      hookedSurvs.length > 0 &&
+      (Boolean(localSurv?.hasPerk('kindred')) || hookedSurvs.some((s) => s.hasPerk('kindred')));
+    const gatesPowered = Boolean(this.lastSnap?.gatesPowered);
+
+    for (const g of this.map.generators) {
+      if (g.auraMesh) {
+        g.auraMesh.visible =
+          this.auraDebugOverride ||
+          (isKiller && (g.state === 'incomplete' || g.state === 'blocked')) ||
+          (mapActive && g.state === 'incomplete');
+      }
+    }
+
+    const killerCarrying = isKiller && Boolean(this.killer.carryingSurvivorId);
+    for (const h of this.map.hooks) {
+      if (h.auraMesh) h.auraMesh.visible = this.auraDebugOverride || (killerCarrying && h.state === 'ready');
+    }
+
+    for (const gate of this.map.exitGates) {
+      if (gate.auraMesh) gate.auraMesh.visible = this.auraDebugOverride || gatesPowered || mapActive;
+    }
+
+    const wooTier = this.progression.getPerkTier('windows_of_opportunity');
+    const wooRange = wooTier === 3 ? 30 : wooTier === 2 ? 26 : 22;
+    for (const pal of this.map.pallets) {
+      if (!pal.auraMesh) continue;
+      const show =
+        hasWOO &&
+        pal.state !== 'broken' &&
+        localSurv !== null &&
+        Math.hypot(pal.position.x - localSurv.position.x, pal.position.z - localSurv.position.z) <= wooRange;
+      pal.auraMesh.visible = this.auraDebugOverride || show;
+    }
+    for (const win of this.map.windows) {
+      if (!win.auraMesh) continue;
+      const show =
+        hasWOO &&
+        win.state === 'open' &&
+        localSurv !== null &&
+        Math.hypot(win.position.x - localSurv.position.x, win.position.z - localSurv.position.z) <= wooRange;
+      win.auraMesh.visible = this.auraDebugOverride || show;
+    }
+
+    const huntressNeedsReload = isKiller && this.killer.killerId === 'huntress' && this.killer.hatchets <= 2;
+    for (const lock of this.map.lockers) {
+      if (lock.auraMesh) lock.auraMesh.visible = this.auraDebugOverride || (huntressNeedsReload && lock.state === 'empty');
+    }
+    for (const chest of this.map.chests) {
+      if (chest.auraMesh) chest.auraMesh.visible = this.auraDebugOverride;
+    }
+
+    const isTrapperPlayer = isKiller && this.killer.killerId === 'trapper';
+    for (const trap of this.bearTraps.values()) {
+      trap.auraMesh.visible = (this.auraDebugOverride || isTrapperPlayer) && trap.state !== 'carried';
+    }
+
+    for (const h of this.map.hatchSpots) {
+      if (h.auraMesh) h.auraMesh.visible = (this.auraDebugOverride || mapActive) && h.mesh.visible;
+    }
+
+    const bbqSet = new Set(this.lastSnap?.bbqRevealIds ?? []);
+    const bitterSet = new Set(this.lastSnap?.bitterRevealIds ?? []);
+    const bbqActive = (this.lastSnap?.bbqAuraTimer ?? 0) > 0;
+    const bitterActive = (this.lastSnap?.bitterMurmurTimer ?? 0) > 0;
+
+    for (const s of this.survivors) {
+      if (isKiller) {
+        const revealed = s.trappedInId !== null || (bbqActive && bbqSet.has(s.id)) || (bitterActive && bitterSet.has(s.id));
+        s.setAuraVisible(revealed && s.isPlayableOnMap(), 0xff2820);
+      } else {
+        if (s.id === this.localActor.id || !s.isPlayableOnMap()) {
+          s.setAuraVisible(false);
+          continue;
+        }
+        if (s.health === 'hooked' || s.health === 'dying' || s.trappedInId !== null) {
+          s.setAuraVisible(true, 0xff3b28);
+        } else {
+          const bondTier = this.progression.getPerkTier('bond');
+          const bondRange = bondTier === 3 ? 36 : bondTier === 2 ? 32 : 28;
+          const d = Math.hypot(s.position.x - this.localActor.position.x, s.position.z - this.localActor.position.z);
+          const isLocalHooked = localSurv?.health === 'hooked';
+          const showAllyYellow = isLocalHooked || (hasBond && d <= bondRange) || kindredActive;
+          s.setAuraVisible(showAllyYellow, 0xffd24c);
+        }
+      }
+    }
+
+    if (!isKiller && localSurv) {
+      const kindredTier = this.progression.getPerkTier('kindred');
+      const kindredRange = kindredTier === 3 ? 16 : kindredTier === 2 ? 14 : 12;
+      const dKiller = Math.hypot(this.killer.position.x - localSurv.position.x, this.killer.position.z - localSurv.position.z);
+      const keyReveal = keyActive && dKiller <= 24;
+      const kindredReveal =
+        kindredActive &&
+        hookedSurvs.some(
+          (hs) => Math.hypot(this.killer.position.x - hs.position.x, this.killer.position.z - hs.position.z) <= kindredRange,
+        );
+      this.killer.setAuraVisible(keyReveal || kindredReveal, 0xff2222);
+    } else {
+      this.killer.setAuraVisible(false);
+    }
+  }
+
+  private updateCamera(dt: number): void {
+    if (this.localActor.role === 'killer') {
+      this.camFeel.updateKillerFPS(dt, this.animClock, this.camera, this.killer, this.killerViewModel);
+      return;
+    }
+
+    let focusActor = this.localActor;
+    if (!focusActor.isPlayableOnMap()) {
+      const alive = this.survivors.filter((s) => s.isPlayableOnMap());
+      if (alive.length > 0) focusActor = alive[this.spectateIndex % alive.length];
+    }
+
+    this.camFeel.updateSurvivorTPS(dt, this.animClock, this.camera, this.collision, this.localActor, focusActor);
+  }
+
+  private getFocusSurvivor(): CharacterActor | null {
+    if (this.localActor.role === 'killer') return null;
+    if (this.localActor.isPlayableOnMap()) return this.localActor;
+    const alive = this.survivors.filter((s) => s.isPlayableOnMap());
+    if (alive.length > 0) return alive[this.spectateIndex % alive.length];
+    return null;
+  }
+
+  private computeTerrorIntensity(focusSurv: CharacterActor | null): number {
+    if (!focusSurv || !focusSurv.isPlayableOnMap()) return 0;
+    if (this.killer.isCloaked) return 0;
+    const radius = KILLER_BY_ID[this.killer.killerId].terrorRadius;
+    const d = Math.hypot(focusSurv.position.x - this.killer.position.x, focusSurv.position.z - this.killer.position.z);
+    if (d >= radius) return focusSurv.inChase ? 0.65 : 0;
+    const prox = Math.max(0, 1 - d / radius);
+    let intensity = Math.pow(prox, 1.32);
+    if (focusSurv.inChase) {
+      intensity = Math.max(intensity, 0.72);
+    }
+    return Math.min(1, intensity);
+  }
+
+  private getNearestGeneratorAudioInfo(pos: THREE.Vector3): {
+    distance: number;
+    progress: number;
+    pos: { x: number; y: number; z: number } | null;
+    regressing: boolean;
+  } {
+    let bestDist = 999;
+    let bestGen: GeneratorEntity | null = null;
+    for (const g of this.map.generators) {
+      const d = Math.hypot(pos.x - g.position.x, pos.z - g.position.z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestGen = g;
+      }
+    }
+    if (!bestGen) return { distance: 999, progress: 0, pos: null, regressing: false };
+    return {
+      distance: bestDist,
+      progress: bestGen.state === 'completed' ? 1 : bestGen.progress,
+      pos: { x: bestGen.position.x, y: 1.0, z: bestGen.position.z },
+      regressing: Boolean(bestGen.regressing),
+    };
+  }
+
+  private buildHudSnapshot(
+    terrorIntensity: number,
+    huntressLullabyDist: number,
+    focusSurv: CharacterActor | null,
+  ): TrialHudSnapshot {
+    let spectatingName: string | null = null;
+    if (this.localActor.role === 'survivor' && !this.localActor.isPlayableOnMap() && !this.trialFinished && focusSurv) {
+      spectatingName = focusSurv.name;
+    }
+
+    const lullabyIntensity =
+      this.killer.killerId === 'huntress' && huntressLullabyDist < 45
+        ? Math.pow(Math.max(0, 1 - huntressLullabyDist / 45), 1.15)
+        : 0;
+    const survivorChestScreen = focusSurv ? this.camFeel.projectSurvivorChest(this.camera, focusSurv) : null;
+
+    const snap = this.lastSnap;
+    const gensCompleted = snap?.gensCompleted ?? 0;
+
+    return {
+      playerRole: this.startPayload.localRole,
+      killerId: this.killer.killerId,
+      killerPowerHud: this.buildKillerPowerHud(),
+      spectatingName,
+      gensRemaining: Math.max(0, GAME_CONFIG.GENERATORS_REQUIRED - gensCompleted),
+      gensTotal: GAME_CONFIG.GENERATORS_REQUIRED,
+      gatesPowered: Boolean(snap?.gatesPowered),
+      egcActive: Boolean(snap?.egcActive),
+      egcRemaining: snap?.egcRemaining ?? GAME_CONFIG.ENDGAME_COLLAPSE_SECONDS,
+      egcSlowed: Boolean(snap?.egcSlowed),
+      hatchState: snap?.activeHatchState ?? 'hidden',
+      localAntiCampProgress: this.localActor.role === 'survivor' ? this.localActor.antiCampProgress : 0,
+      canSelfUnhook:
+        this.localActor.role === 'survivor' &&
+        this.localActor.health === 'hooked' &&
+        this.localActor.sacrificeTimer <= 0 &&
+        this.localActor.antiCampProgress >= 1,
+      localHookHud:
+        this.localActor.role === 'survivor' && this.localActor.health === 'hooked'
+          ? {
+              stage: (Math.min(3, Math.max(1, this.localActor.hookStages)) as 1 | 2 | 3),
+              remainingSec: Math.max(0, this.localActor.hookStageTimer),
+              maxSec: GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS,
+              totalLifeFrac:
+                this.localActor.sacrificeTimer > 0
+                  ? 0
+                  : this.localActor.hookStages === 1
+                    ? 0.5 + 0.5 * Math.max(0, this.localActor.hookStageTimer / GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS)
+                    : 0.5 * Math.max(0, this.localActor.hookStageTimer / GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS),
+              attemptProgress: this.localActor.hookAttemptProgress,
+              canAttemptEscape:
+                this.localActor.hookStages === 1 &&
+                this.localActor.sacrificeTimer <= 0 &&
+                this.localActor.antiCampProgress < 1,
+              canSelfUnhook: this.localActor.sacrificeTimer <= 0 && this.localActor.antiCampProgress >= 1,
+              ascending: this.localActor.sacrificeTimer > 0,
+            }
+          : null,
+      equippedItem: this.localActor.role === 'survivor' ? this.localActor.equippedItem : 'none',
+      itemCharges: this.localActor.role === 'survivor' ? this.localActor.itemCharges : 0,
+      itemMaxCharges: this.localActor.role === 'survivor' ? this.localActor.itemMaxCharges : 0,
+      perksHud: this.buildPerksHudStatus(),
+      exhaustedSec: Math.ceil(this.localActor.exhaustedTimer),
+      mangledSec: Math.ceil(this.localActor.mangledTimer),
+      enduranceActive: this.localActor.enduranceTimer > 0,
+      killerBlindedAlpha:
+        this.localActor.role === 'killer'
+          ? this.killer.blindTimer > 0
+            ? Math.min(0.95, 0.45 + (this.killer.blindTimer / 2.2) * 0.55)
+            : this.killer.blindProgress * 0.45
+          : 0,
+      survivors: this.survivors.map((s) => ({
+        id: s.id,
+        name: s.name,
+        isPlayer: s.id === this.localActor.id,
+        health: s.health,
+        hookStages: s.hookStages,
+        hookProgress: Math.max(0, s.hookStageTimer / GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS),
+        bleedoutProgress: Math.max(0, s.bleedoutTimer / GAME_CONFIG.DYING_BLEEDOUT_SECONDS),
+        activityLabel: s.activityLabel,
+        inChase: s.inChase,
+        carried: s.carriedByKiller,
+      })),
+      playerStance: this.localActor.stance,
+      playerSpeed: this.localActor.speed,
+      playerHealth: this.localActor.health,
+      playerInChase: this.localActor.inChase,
+      bloodlustTier: this.killer.bloodlustTier,
+      terrorIntensity,
+      lullabyIntensity,
+      heartbeat: this.audio.getHeartbeatState(),
+      survivorChestScreen,
+      zoneName: lookupZoneName(this.localActor.position.x, this.localActor.position.z, this.map.zones),
+      x: this.localActor.position.x,
+      z: this.localActor.position.z,
+      promptTitle: snap?.localPromptTitle ?? null,
+      promptSub: snap?.localPromptSub ?? null,
+      activeAction: snap?.localActiveAction ?? null,
+      skillCheck: { ...this.localSkillCheck },
+      scoreFeed: this.scoreFeed.map((e) => ({ ...e })),
+      totalBpThisTrial: snap?.localTotalBp ?? 0,
+      tutorialHud: null,
+      summary: this.summary,
+      onlineInfo: {
+        roomCode: this.startPayload.roomCode,
+        pingMs: this.net.getPingMs(),
+        humanCount: snap?.humanCount ?? 1,
+      },
+    };
+  }
+
+  private buildKillerPowerHud(): KillerPowerHud {
+    const k = this.killer;
+    const def = KILLER_BY_ID[k.killerId as KillerId];
+    let countText = '';
+    let statusText = '';
+    let chargePct = 0;
+    let overdriveActive = false;
+
+    if (k.killerId === 'trapper') {
+      const armedCount = Array.from(this.bearTraps.values()).filter(
+        (t) => t.state === 'armed' || t.state === 'trapped',
+      ).length;
+      countText = `${k.trapsCarried} / 2`;
+      statusText = `วางทำงานอยู่ ${armedCount} ชิ้น • [คลิกขวา/F] วางกับดัก`;
+      chargePct = k.trapPlaceProgress > 0 ? Math.round(k.trapPlaceProgress * 100) : Math.round((k.trapsCarried / 2) * 100);
+    } else if (k.killerId === 'wraith') {
+      countText = k.isCloaked ? 'CLOAKED' : k.uncloakBoostTimer > 0 ? 'BOOST!' : 'VISIBLE';
+      statusText = k.isCloaked
+        ? 'ล่องหน 6.0 m/s • Terror 0m • กด [คลิกขวา/F] เพื่อปรากฏตัว'
+        : k.uncloakBoostTimer > 0
+          ? 'พุ่งโจมตีหลัง Uncloak (6.4 m/s)!'
+          : 'กด [คลิกขวา/F] ค้างไว้เพื่อสั่นระฆังล่องหน';
+      chargePct =
+        k.cloakChannelTarget !== null ? Math.round(k.cloakChannelProgress * 100) : k.isCloaked ? 100 : 0;
+    } else if (k.killerId === 'huntress') {
+      countText = `${k.hatchets} / ${k.hatchetMax}`;
+      statusText =
+        k.hatchets === 0
+          ? 'ขวานหมด! ไปเติมที่ตู้ Locker (ออร่าฟ้า) [E]'
+          : k.hatchetWinding
+            ? 'ง้างขวานแล้ว — ปล่อยปุ่มเพื่อขว้าง!'
+            : 'กด [คลิกขวา/F] ค้างแล้วปล่อยเพื่อขว้างขวาน';
+      chargePct = k.hatchetWinding ? Math.round(k.hatchetWindup * 100) : Math.round((k.hatchets / k.hatchetMax) * 100);
+    } else {
+      overdriveActive = k.overdriveTimer > 0;
+      countText = overdriveActive ? `🔥 ${Math.ceil(k.overdriveTimer)}s` : `${Math.round(k.overdriveCharge * 100)}% OD`;
+      statusText = k.chainsawSprinting
+        ? overdriveActive
+          ? '🔥 OVERDRIVE SPRINT (11.0 m/s) — ฟันทีเดียวล้ม!'
+          : 'CHAINSAW SPRINT (9.2 m/s) — ฟันทีเดียวล้ม!'
+        : overdriveActive
+          ? '🔥 Overdrive พร้อม! ชาร์จเร็วขึ้น 20% • [คลิกขวา/F] ค้าง'
+          : 'กด [คลิกขวา/F] ค้างเพื่อเร่งเลื่อยยนต์พุ่งสังหาร';
+      chargePct = k.chainsawSprinting
+        ? 100
+        : k.chainsawCharge > 0
+          ? Math.round(k.chainsawCharge * 100)
+          : Math.round(k.overdriveCharge * 100);
+    }
+
+    return {
+      killerId: k.killerId,
+      killerNameEn: def.nameEn,
+      killerNameTh: def.nameTh,
+      icon: def.icon,
+      powerNameTh: def.powerNameTh,
+      countText,
+      statusText,
+      chargePct,
+      overdriveActive,
+      hintTh: def.controlHintTh,
+    };
+  }
+
+  private buildPerksHudStatus(): PerkHudStatus[] {
+    const actor = this.localActor;
+    const snap = this.lastSnap;
+    return actor.perks.map((id) => {
+      const def = ALL_PERKS_MAP[id];
+      let active = false;
+      let cooldownSec = 0;
+      let ready = true;
+
+      if (id === 'sprint_burst' || id === 'lithe' || id === 'dead_hard') {
+        cooldownSec = Math.ceil(actor.exhaustedTimer);
+        active = id === 'dead_hard' ? actor.enduranceTimer > 0 : actor.sprintBoostTimer > 0;
+        ready =
+          cooldownSec === 0 && (id !== 'dead_hard' || (actor.health === 'injured' && actor.stance === 'sprint'));
+      } else if (id === 'kindred') {
+        active = this.survivors.some((s) => s.health === 'hooked');
+      } else if (id === 'windows_of_opportunity' || id === 'bond' || id === 'sloppy_butcher' || id === 'jolt') {
+        active = true;
+      } else if (id === 'corrupt_intervention') {
+        const rem = snap?.corruptRemaining ?? 0;
+        active = rem > 0;
+        cooldownSec = Math.ceil(rem);
+        ready = active;
+      } else if (id === 'barbecue_and_chilli') {
+        const rem = snap?.bbqAuraTimer ?? 0;
+        active = rem > 0;
+        cooldownSec = Math.ceil(rem);
+      } else if (id === 'bitter_murmur') {
+        const rem = snap?.bitterMurmurTimer ?? 0;
+        active = rem > 0;
+        cooldownSec = Math.ceil(rem);
+      }
+
+      return {
+        id,
+        icon: def.icon,
+        nameEn: def.nameEn,
+        nameTh: def.nameTh,
+        tier: this.progression.getPerkTier(id),
+        active,
+        cooldownSec,
+        ready,
+      };
+    });
+  }
+
+  private lerpAngle(current: number, target: number, factor: number): number {
+    let diff = target - current;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return current + diff * factor;
+  }
+
+  dispose(): void {
+    this.unsubscribeNet();
+    this.camera.remove(this.killerViewModel.root);
+    disposeObject3D(this.killerViewModel.root);
+    for (const trap of this.bearTraps.values()) {
+      this.scene.remove(trap.mesh);
+      disposeObject3D(trap.mesh);
+    }
+    this.bearTraps.clear();
+    for (const h of this.hatchets.values()) {
+      this.scene.remove(h.mesh);
+      disposeObject3D(h.mesh);
+    }
+    this.hatchets.clear();
+    for (const s of this.survivors) {
+      s.dispose(this.scene);
+    }
+    this.survivors = [];
+    this.killer?.dispose(this.scene);
+    this.vfx.dispose();
+    this.audio.silenceContinuousLoops();
+  }
+}
