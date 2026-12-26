@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { type BotIntent, type BotWorldContext, KillerBotAI, SurvivorBotAI } from '../../src/ai/BotControllers';
 import { NavigationGrid } from '../../src/ai/NavigationGrid';
-import { type BotDifficulty, GAME_CONFIG, type GameRole, type KillerId, type MovementStance } from '../../src/core/GameConfig';
+import { type BotDifficulty, GAME_CONFIG, type GameRole, type KillerId, type MapId, type MovementStance } from '../../src/core/GameConfig';
 import type { BearTrapEntity, ExitGateEntity, GeneratorEntity, HatchSpotEntity, HookEntity, PalletEntity, SkillCheckSnapshot } from '../../src/core/Types';
 import type { CharacterActor } from '../../src/game/CharacterActor';
 import { SkillCheckSystem } from '../../src/game/SkillCheckSystem';
@@ -20,8 +20,7 @@ import type { AnyPerkId, KillerPerkId, SurvivorPerkId } from '../../src/perks/Pe
 import { type AnyScoreCategory, CATEGORY_BP_CAP, type PerkTier, SCORE_CATEGORY_META } from '../../src/progression/ProgressionManager';
 import type { CollisionWorld } from '../../src/world/CollisionWorld';
 import type { BuiltMap } from '../../src/world/MapBuilder';
-import { MACMILLAN_LAYOUT } from '../../src/world/MapLayoutData';
-import { buildHeadlessMacMillanMap } from './HeadlessMap';
+import { buildHeadlessMap } from './HeadlessMap';
 import { EMPTY_INPUT, ServerActor, type ServerBearTrap, type ServerHatchetProjectile } from './ServerActor';
 
 export interface SimParticipantSpec {
@@ -40,6 +39,7 @@ export interface SimParticipantSpec {
 export interface ServerSimConfig {
   matchId: string;
   roomCode: string;
+  mapId?: MapId;
   difficulty: BotDifficulty;
   genRepairSeconds: 60 | 90;
   killerId: KillerId;
@@ -67,6 +67,7 @@ const EMPTY_SKILLCHECK: SkillCheckSnapshot = {
 export class ServerTrialSimulation {
   public readonly matchId: string;
   public readonly roomCode: string;
+  public readonly mapId: MapId;
   public readonly difficulty: BotDifficulty;
   public readonly genRepairSeconds: 60 | 90;
 
@@ -117,11 +118,12 @@ export class ServerTrialSimulation {
   constructor(config: ServerSimConfig, onMatchFinished: (payloads: Map<string, NetMatchEndPayload>) => void) {
     this.matchId = config.matchId;
     this.roomCode = config.roomCode;
+    this.mapId = config.mapId ?? 'blackforge';
     this.difficulty = config.difficulty;
     this.genRepairSeconds = config.genRepairSeconds;
     this.onMatchFinished = onMatchFinished;
 
-    const built = buildHeadlessMacMillanMap();
+    const built = buildHeadlessMap(this.mapId);
     this.map = built.map;
     this.collision = built.collision;
     this.nav = new NavigationGrid(this.collision);
@@ -241,8 +243,8 @@ export class ServerTrialSimulation {
       const pos = carried
         ? new THREE.Vector3(0, -10, 0)
         : this.nav.snapToWalkable(
-            MACMILLAN_LAYOUT.trapperMapTrapSpots[i - 2][0],
-            MACMILLAN_LAYOUT.trapperMapTrapSpots[i - 2][1],
+            this.map.trapperMapTrapSpots[i - 2][0],
+            this.map.trapperMapTrapSpots[i - 2][1],
             true,
           );
       this.bearTraps.push({
@@ -263,6 +265,7 @@ export class ServerTrialSimulation {
     return {
       matchId: this.matchId,
       roomCode: this.roomCode,
+      mapId: this.mapId,
       killerId: this.killer.killerId,
       genRepairSeconds: this.genRepairSeconds,
       difficulty: this.difficulty,
@@ -1297,7 +1300,8 @@ export class ServerTrialSimulation {
             if (gate.state !== 'open') continue;
             const dx = Math.abs(surv.position.x - gate.mesh.position.x);
             const dz = Math.abs(surv.position.z - gate.mesh.position.z);
-            if (dx < 2.55 && dz < 1.85) {
+            const isSideGate = Math.abs(Math.sin(gate.rotationY)) > 0.5;
+            if (dx < (isSideGate ? 1.85 : 2.55) && dz < (isSideGate ? 2.55 : 1.85)) {
               surv.health = 'escaped';
               this.awardBP(surv, 'survival', 5000, 'คลานหลบหนีผ่าน Exit Gate สำเร็จ!');
               this.emitToAll({ type: 'sfx', kind: 'gen_complete', x: gate.mesh.position.x, y: 2.0, z: gate.mesh.position.z });
@@ -1440,7 +1444,8 @@ export class ServerTrialSimulation {
           if (gate.state !== 'open') continue;
           const dx = Math.abs(surv.position.x - gate.mesh.position.x);
           const dz = Math.abs(surv.position.z - gate.mesh.position.z);
-          if (dx < 2.55 && dz < 1.65) {
+          const isSideGate = Math.abs(Math.sin(gate.rotationY)) > 0.5;
+          if (dx < (isSideGate ? 1.65 : 2.55) && dz < (isSideGate ? 2.55 : 1.65)) {
             surv.health = 'escaped';
             this.awardBP(surv, 'survival', 5000, 'หลบหนีผ่าน Exit Gate สำเร็จ!');
             this.emitToAll({ type: 'sfx', kind: 'gen_complete', x: gate.mesh.position.x, y: 2.0, z: gate.mesh.position.z });

@@ -5,7 +5,8 @@ import { NavigationGrid } from '../src/ai/NavigationGrid';
 import { DEFAULT_LOADOUT } from '../src/perks/PerksData';
 import type { ServerToClientMessage } from '../src/net/NetProtocol';
 import { generateBloodwebGraph, OUTFIT_BY_ID, ProgressionManager } from '../src/progression/ProgressionManager';
-import { buildHeadlessMacMillanMap } from '../server/src/HeadlessMap';
+import { buildHeadlessMacMillanMap, buildHeadlessMap } from '../server/src/HeadlessMap';
+import { MAPS_LIST } from '../src/world/MapLayoutData';
 import { type ConnectedClient, RoomManager } from '../server/src/RoomManager';
 import { ServerTrialSimulation, type SimParticipantSpec } from '../server/src/ServerTrialSimulation';
 
@@ -532,6 +533,81 @@ test('RoomManager & ServerTrialSimulation: 25s disconnect grace & auto-reconnect
   });
   assert.equal(intruder.client.roomCode, null);
   assert.ok(intruder.sent.some((m) => m.type === 'error' && m.code === 'RECONNECT_EXPIRED'));
+
+  rm.dispose();
+});
+
+test('Multi-Map Integrity: all 3 maps have reachable generators/gates, clear spawns, side-gate escape & online sync', () => {
+  for (const layout of MAPS_LIST) {
+    const built = buildHeadlessMap(layout.id);
+    const nav = new NavigationGrid(built.collision);
+
+    assert.equal(built.map.id, layout.id);
+    assert.equal(built.map.generators.length, 7, `${layout.id} must have 7 generators`);
+    assert.equal(built.map.hooks.length, 9, `${layout.id} must have 9 hooks`);
+    assert.equal(built.map.pallets.length, 11, `${layout.id} must have 11 pallets`);
+    assert.equal(built.map.windows.length, 7, `${layout.id} must have 7 windows`);
+    assert.equal(built.map.exitGates.length, 2, `${layout.id} must have 2 exit gates`);
+
+    // Every Survivor & Killer spawn must not be inside a solid collider
+    assert.equal(
+      built.collision.isPointBlocked(built.map.killerSpawn.x, built.map.killerSpawn.z, 0.44),
+      false,
+      `${layout.id} killerSpawn is blocked`,
+    );
+    for (let i = 0; i < built.map.survivorSpawns.length; i++) {
+      const sp = built.map.survivorSpawns[i];
+      assert.equal(
+        built.collision.isPointBlocked(sp.x, sp.z, 0.36),
+        false,
+        `${layout.id} survivorSpawn[${i}] (${sp.x},${sp.z}) is blocked`,
+      );
+    }
+
+    // A* NavigationGrid must route from killerSpawn to every generator & exit gate switch
+    for (const gen of built.map.generators) {
+      const slot = nav.snapToWalkable(gen.repairSlots[0].x, gen.repairSlots[0].z, true);
+      const path = nav.findPath(built.map.killerSpawn.x, built.map.killerSpawn.z, slot.x, slot.z);
+      assert.ok(path.length > 0, `${layout.id} cannot path to ${gen.id}`);
+    }
+    for (const gate of built.map.exitGates) {
+      const sw = nav.snapToWalkable(gate.switchPosition.x, gate.switchPosition.z, true);
+      const path = nav.findPath(built.map.killerSpawn.x, built.map.killerSpawn.z, sw.x, sw.z);
+      assert.ok(path.length > 0, `${layout.id} cannot path to ${gate.id}`);
+    }
+  }
+
+  // Side Exit Gate (West/East) escape test on blood_asylum + online RoomManager mapId sync
+  const rm = new RoomManager();
+  const host = makeMockClient('map_host', 'MapTester');
+  rm.registerClient(host.client);
+  rm.handleMessage(host.client, {
+    type: 'create_room',
+    playerName: 'MapTester',
+    settings: { difficulty: 'normal', genRepairSeconds: 60, botBackfill: true, isPublic: true, mapId: 'blood_asylum' },
+    loadout: DEFAULT_LOADOUT,
+    perkTiers: {},
+    preferredRole: 'survivor',
+  });
+  rm.handleMessage(host.client, { type: 'start_match' });
+  const startMsg = host.sent.find((m) => m.type === 'match_start');
+  assert.ok(startMsg && startMsg.type === 'match_start');
+  assert.equal(startMsg.payload.mapId, 'blood_asylum');
+
+  // Verify escaping through West side exit gate on blood_asylum works!
+  const internalRooms = (rm as unknown as { rooms: Map<string, { sim: ServerTrialSimulation | null }> }).rooms;
+  const sim = internalRooms.get(host.client.roomCode!)!.sim!;
+  const westGate = (sim as unknown as { map: { exitGates: Array<{ state: string; mesh: { position: { x: number; z: number } } }> } }).map.exitGates[0];
+  (sim as unknown as { gatesPowered: boolean }).gatesPowered = true;
+  westGate.state = 'open';
+  const surv = sim.survivors[0];
+  surv.position.set(westGate.mesh.position.x + 1.0, 0, westGate.mesh.position.z + 1.8);
+  sim.receiveInput('map_host', {
+    seq: 1, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+    sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  sim.step(0.033);
+  assert.equal(surv.health, 'escaped', 'Survivor must escape through West/East side Exit Gate on Crimson Asylum');
 
   rm.dispose();
 });

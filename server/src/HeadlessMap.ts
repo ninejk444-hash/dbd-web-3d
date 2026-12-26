@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { MapId } from '../../src/core/GameConfig';
 import type {
   ChestEntity,
   ExitGateEntity,
@@ -12,32 +13,37 @@ import type {
 } from '../../src/core/Types';
 import { CollisionWorld } from '../../src/world/CollisionWorld';
 import type { BuiltMap } from '../../src/world/MapBuilder';
-import { lookupZoneName, MACMILLAN_LAYOUT } from '../../src/world/MapLayoutData';
+import { getMapLayout, lookupZoneName } from '../../src/world/MapLayoutData';
 
 const DUMMY_OBJ = { position: new THREE.Vector3(), visible: true } as unknown as THREE.Object3D;
 const DUMMY_MESH = { position: new THREE.Vector3(), rotation: { x: 0, y: 0, z: 0 }, visible: true } as unknown as THREE.Mesh;
 const DUMMY_GROUP = { position: new THREE.Vector3(), rotation: { x: 0, y: 0, z: 0 }, visible: true } as unknown as THREE.Group;
 const DUMMY_LIGHT = { color: { setHex: () => undefined }, intensity: 0 } as unknown as THREE.PointLight;
 
+export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: CollisionWorld } {
+  return buildHeadlessMap('blackforge');
+}
+
 /**
- * Headless MacMillan Foundry Map & Collision builder for Node.js Authoritative Server.
- * Consumes MACMILLAN_LAYOUT directly so colliders, coordinates, IDs, and A* paths match
+ * Headless Multi-Map & Collision builder for Node.js Authoritative Server.
+ * Consumes MapLayoutData directly so colliders, coordinates, IDs, and A* paths match
  * the 3D WebGL client with 100% millimeter precision and zero DOM/WebGL dependencies.
  */
-export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: CollisionWorld } {
+export function buildHeadlessMap(mapId: MapId = 'blackforge'): { map: BuiltMap; collision: CollisionWorld } {
+  const layout = getMapLayout(mapId);
   const collision = new CollisionWorld();
-  const zones = MACMILLAN_LAYOUT.zones.map((z) => ({ ...z }));
+  const zones = layout.zones.map((z) => ({ ...z }));
 
   // 1. Walls & Crates
-  for (const w of MACMILLAN_LAYOUT.walls) {
+  for (const w of layout.walls) {
     collision.addBox(w.cx, w.height * 0.5, w.cz, w.lenX, w.height, w.lenZ, 'wall', w.blocksCamera ?? true);
   }
-  for (const c of MACMILLAN_LAYOUT.crates) {
+  for (const c of layout.crates) {
     collision.addBox(c.cx, c.h * 0.5, c.cz, c.w, c.h, c.d, 'prop', true);
   }
 
   // 2. Windows
-  const windows: WindowEntity[] = MACMILLAN_LAYOUT.windows.map((w) => {
+  const windows: WindowEntity[] = layout.windows.map((w) => {
     collision.addRotatedBoxAsBounds(w.cx, 0.55, w.cz, w.width, 1.1, 0.42, w.rotY, 'window_base', false);
     const vaultNormal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), w.rotY);
     return {
@@ -59,7 +65,7 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
   });
 
   // 3. Pallets
-  const pallets: PalletEntity[] = MACMILLAN_LAYOUT.pallets.map((p) => {
+  const pallets: PalletEntity[] = layout.pallets.map((p) => {
     const colliderId = collision.addRotatedBoxAsBounds(
       p.cx,
       0.65,
@@ -92,7 +98,7 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
   });
 
   // 4. Lockers
-  const lockers: LockerEntity[] = MACMILLAN_LAYOUT.lockers.map((l) => {
+  const lockers: LockerEntity[] = layout.lockers.map((l) => {
     collision.addRotatedBoxAsBounds(l.cx, 1.2, l.cz, 1.08, 2.4, 0.88, l.rotY, 'prop', true);
     const frontNormal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), l.rotY);
     return {
@@ -117,7 +123,7 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
   });
 
   // 5. Chests
-  const chests: ChestEntity[] = MACMILLAN_LAYOUT.chests.map((c) => {
+  const chests: ChestEntity[] = layout.chests.map((c) => {
     collision.addRotatedBoxAsBounds(c.cx, 0.35, c.cz, 1.2, 0.7, 0.72, c.rotY, 'prop', false);
     return {
       id: c.id,
@@ -138,7 +144,7 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
   });
 
   // 6. Generators
-  const generators: GeneratorEntity[] = MACMILLAN_LAYOUT.generators.map((g) => {
+  const generators: GeneratorEntity[] = layout.generators.map((g) => {
     collision.addRotatedBoxAsBounds(g.x, 0.7, g.z, 1.6, 1.4, 1.2, g.rotY, 'prop', false);
     const slotOffsets = [
       new THREE.Vector3(0, 0, 1.15),
@@ -173,7 +179,7 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
   });
 
   // 7. Hooks (exact local hookPoint = (0, 2.2, 0.78))
-  const hooks: HookEntity[] = MACMILLAN_LAYOUT.hooks.map((h) => {
+  const hooks: HookEntity[] = layout.hooks.map((h) => {
     collision.addCylinder(h.x, h.z, 0.34, 3.2, 'hook', false);
     const hookPoint = new THREE.Vector3(0, 2.2, 0.78)
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), h.rotY)
@@ -200,7 +206,7 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
   });
 
   // 8. Exit Gates (provide real Vector3 on mesh.position for shared SurvivorBotAI!)
-  const exitGates: ExitGateEntity[] = MACMILLAN_LAYOUT.exitGates.map((def) => {
+  const exitGates: ExitGateEntity[] = layout.exitGates.map((def) => {
     const doorColliderId = collision.addRotatedBoxAsBounds(
       def.x,
       2.2,
@@ -242,7 +248,7 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
   });
 
   // 9. Hatch Spots
-  const hatchSpots: HatchSpotEntity[] = MACMILLAN_LAYOUT.hatchSpots.map((pt) => ({
+  const hatchSpots: HatchSpotEntity[] = layout.hatchSpots.map((pt) => ({
     id: pt.id,
     type: 'hatch_spot',
     labelTh: `ช่องทางหลบหนีพิเศษ (The Hatch) #${pt.index}`,
@@ -258,10 +264,10 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
   }));
 
   // 10. Trees & Barrels cylinders
-  for (const [x, z] of MACMILLAN_LAYOUT.trees) {
+  for (const [x, z] of layout.trees) {
     collision.addCylinder(x, z, 0.45, 5.5, 'tree', false);
   }
-  for (const [bx, bz] of MACMILLAN_LAYOUT.barrels) {
+  for (const [bx, bz] of layout.barrels) {
     collision.addCylinder(bx, bz, 0.42, 1.1, 'prop', false);
   }
 
@@ -277,8 +283,9 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
   ];
 
   const map: BuiltMap = {
-    nameTh: MACMILLAN_LAYOUT.nameTh,
-    nameEn: MACMILLAN_LAYOUT.nameEn,
+    id: layout.id,
+    nameTh: layout.nameTh,
+    nameEn: layout.nameEn,
     zones,
     generators,
     hooks,
@@ -289,8 +296,9 @@ export function buildHeadlessMacMillanMap(): { map: BuiltMap; collision: Collisi
     chests,
     hatchSpots,
     allInteractables,
-    survivorSpawns: MACMILLAN_LAYOUT.survivorSpawns.map(([x, z]) => new THREE.Vector3(x, 0, z)),
-    killerSpawn: new THREE.Vector3(MACMILLAN_LAYOUT.killerSpawn[0], 0, MACMILLAN_LAYOUT.killerSpawn[1]),
+    survivorSpawns: layout.survivorSpawns.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+    killerSpawn: new THREE.Vector3(layout.killerSpawn[0], 0, layout.killerSpawn[1]),
+    trapperMapTrapSpots: layout.trapperMapTrapSpots.map(([x, z]) => [x, z]),
   };
 
   return { map, collision };

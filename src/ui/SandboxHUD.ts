@@ -1,4 +1,4 @@
-import type { BotDifficulty, GameMode, GameRole, HealthState, KillerId, MovementStance, TrialSettings } from '../core/GameConfig';
+import type { BotDifficulty, GameMode, GameRole, HealthState, KillerId, MapId, MovementStance, TrialSettings } from '../core/GameConfig';
 import { DEFAULT_KEYBINDINGS, formatKeyCode, type KeyBindings } from '../core/SettingsManager';
 import type { SkillCheckSnapshot, SurvivorHudCard, TrialSummary, WorldInteractable } from '../core/Types';
 import type { PerkHudStatus, TrialHudSnapshot } from '../game/TrialManager';
@@ -18,6 +18,7 @@ import {
   type TutorialHudSnapshot,
 } from '../progression/TutorialDrills';
 import { CampfireBackdropAnimator } from './CampfireBackdropAnimator';
+import { getMapLayout, MAPS_LIST, pickRandomMapId } from '../world/MapLayoutData';
 import {
   DBD_MENU_ICONS,
   getHealthStateIcon,
@@ -45,7 +46,7 @@ export interface SandboxHudSnapshot {
 
 export interface LobbyCallbacks {
   onStartTrial: (settings: TrialSettings) => void;
-  onStartSandbox: (role: GameRole) => void;
+  onStartSandbox: (role: GameRole, mapId?: MapId) => void;
   onOpenMultiplayer: () => void;
   onResumeActive: () => void;
   onRestartActive: () => void;
@@ -92,6 +93,7 @@ export class SandboxHUD {
   private selectedDifficulty: BotDifficulty | 'auto' = 'normal';
   private selectedGenSeconds: 60 | 90 = 60;
   private selectedKillerChoice: KillerId | 'random' = 'trapper';
+  private selectedMapChoice: MapId | 'random' = 'blackforge';
   private getProfileFn: () => PlayerProfile;
   private onOpenBloodwebFn: (tab?: GameRole | 'shop' | 'profile') => void;
 
@@ -297,7 +299,7 @@ export class SandboxHUD {
               <span class="brand-tally-mark">${DBD_MENU_ICONS.tally5}</span>
               <div class="brand-kicker">ASHES BEFORE DAWN</div>
             </div>
-            <div class="brand-sub">BLACKFORGE FOUNDRY • ${counts.generators} GENS • ${counts.hooks} HOOKS • ${counts.pallets} PALLETS</div>
+            <div id="lobby-brand-sub" class="brand-sub">BLACKFORGE FOUNDRY • 3 MAPS • ${counts.generators} GENS • ${counts.hooks} HOOKS • ${counts.pallets} PALLETS</div>
           </div>
 
           <div id="dbd-resume-banner" class="resume-banner campfire-resume hidden">
@@ -346,6 +348,15 @@ export class SandboxHUD {
                       (k) => `<button class="toggle-pill ${k.id === 'trapper' ? 'active' : ''}" data-killer="${k.id}" title="${k.nameEn} — ${k.powerNameTh}">${getKillerIcon(k.id)}<span>${k.nameEn.replace('The ', '')}</span></button>`,
                     ).join('')}
                     <button class="toggle-pill" data-killer="random" title="สุ่ม Killer ทั้ง 4 ตัว">${getKillerIcon('random')}<span>สุ่ม</span></button>
+                  </div>
+                </div>
+                <div class="drawer-row killer-pick-row">
+                  <span class="drawer-lbl">เลือกแผนที่ (MAP):</span>
+                  <div class="pill-toggle-group killer-pills" id="map-pick-group">
+                    ${MAPS_LIST.map(
+                      (m) => `<button class="toggle-pill ${m.id === 'blackforge' ? 'active' : ''}" data-map="${m.id}" title="${m.nameEn} — ${m.descTh}"><span>${m.shortLabelTh}</span></button>`,
+                    ).join('')}
+                    <button class="toggle-pill" data-map="random" title="สุ่มแผนที่ทั้ง 3 แบบ"><span>สุ่มแผนที่</span></button>
                   </div>
                 </div>
               </div>
@@ -412,7 +423,7 @@ export class SandboxHUD {
             <span class="tile-emblem">${DBD_MENU_ICONS.sandbox}</span>
             <span class="tile-text">
               <strong>สำรวจแผนที่อิสระ (Sandbox)</strong>
-              <small>เดินสำรวจ Blackforge Foundry สลับ TPS/FPS และทดสอบ Pallet</small>
+              <small id="lobby-sandbox-sub">เดินสำรวจแผนที่ที่เลือก สลับ TPS/FPS และทดสอบ Pallet</small>
             </span>
             <span class="tile-tag blue">FREE</span>
           </button>
@@ -764,8 +775,29 @@ export class SandboxHUD {
       });
     });
 
+    // Map selector toggles
+    this.root.querySelectorAll<HTMLButtonElement>('#map-pick-group .toggle-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pick = btn.dataset.map as MapId | 'random';
+        this.selectedMapChoice = pick;
+        this.root.querySelectorAll('#map-pick-group .toggle-pill').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const subEl = this.root.querySelector('#lobby-brand-sub');
+        if (subEl) {
+          if (pick === 'random') {
+            subEl.textContent = `RANDOM REALM (3 MAPS) • ${counts.generators} GENS • ${counts.hooks} HOOKS • ${counts.pallets} PALLETS`;
+          } else {
+            const layout = getMapLayout(pick);
+            subEl.textContent = `${layout.nameEn.toUpperCase()} • ${counts.generators} GENS • ${counts.hooks} HOOKS • ${counts.pallets} PALLETS`;
+          }
+        }
+      });
+    });
+
     const resolveKillerId = (): KillerId =>
       this.selectedKillerChoice === 'random' ? pickRandomKillerId() : this.selectedKillerChoice;
+    const resolveMapId = (): MapId =>
+      this.selectedMapChoice === 'random' ? pickRandomMapId() : this.selectedMapChoice;
     const resolveDifficulty = (role: GameRole): BotDifficulty => {
       if (this.selectedDifficulty !== 'auto') return this.selectedDifficulty;
       const prof = callbacks.getProfile();
@@ -779,6 +811,7 @@ export class SandboxHUD {
         difficulty: resolveDifficulty('survivor'),
         genRepairSeconds: this.selectedGenSeconds,
         killerId: resolveKillerId(),
+        mapId: resolveMapId(),
         loadout: callbacks.getLoadout(),
       };
       callbacks.onStartTrial(settings);
@@ -791,6 +824,7 @@ export class SandboxHUD {
         difficulty: resolveDifficulty('killer'),
         genRepairSeconds: this.selectedGenSeconds,
         killerId: resolveKillerId(),
+        mapId: resolveMapId(),
         loadout: callbacks.getLoadout(),
       };
       callbacks.onStartTrial(settings);
@@ -814,7 +848,7 @@ export class SandboxHUD {
     });
 
     this.root.querySelector('#btn-open-loadout')?.addEventListener('click', () => callbacks.onOpenLoadout());
-    this.root.querySelector('#btn-sandbox-survivor')?.addEventListener('click', () => callbacks.onStartSandbox('survivor'));
+    this.root.querySelector('#btn-sandbox-survivor')?.addEventListener('click', () => callbacks.onStartSandbox('survivor', resolveMapId()));
     this.root.querySelector('#btn-open-studio')?.addEventListener('click', () => callbacks.onOpenModelStudio());
     this.root.querySelector('#btn-open-settings')?.addEventListener('click', () => callbacks.onOpenSettings());
     this.root.querySelector('#btn-lobby-settings')?.addEventListener('click', () => callbacks.onOpenSettings());

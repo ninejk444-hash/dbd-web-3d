@@ -1,4 +1,4 @@
-import type { BotDifficulty, GameRole, KillerId } from '../../src/core/GameConfig';
+import type { BotDifficulty, GameRole, KillerId, MapId } from '../../src/core/GameConfig';
 import type { SurvivorItemId } from '../../src/items/ItemsData';
 import { KILLER_BY_ID } from '../../src/killers/KillersData';
 import type {
@@ -14,12 +14,14 @@ import type {
 } from '../../src/net/NetProtocol';
 import { ALL_PERKS_MAP, type AnyPerkId, DEFAULT_LOADOUT, type KillerPerkId, type PlayerLoadout, type SurvivorPerkId } from '../../src/perks/PerksData';
 import type { PerkTier } from '../../src/progression/ProgressionManager';
+import { pickRandomMapId } from '../../src/world/MapLayoutData';
 import { ServerTrialSimulation, type SimParticipantSpec } from './ServerTrialSimulation';
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const VALID_KILLERS: KillerId[] = ['trapper', 'wraith', 'huntress', 'hillbilly'];
 const VALID_ITEMS: SurvivorItemId[] = ['none', 'medkit', 'flashlight', 'toolbox', 'map', 'key'];
 const VALID_DIFFS: BotDifficulty[] = ['easy', 'normal', 'hard'];
+const VALID_MAPS: Array<MapId | 'random'> = ['blackforge', 'blood_asylum', 'graveyard_woods', 'random'];
 
 const DEFAULT_SURVIVOR_ROSTER = [
   { name: 'Ethan', color: 0x3b5370 },
@@ -127,12 +129,14 @@ function sanitizeRoomSettings(raw?: Partial<RoomSettings>, base?: RoomSettings):
     genRepairSeconds: 60,
     botBackfill: true,
     isPublic: true,
+    mapId: 'blackforge',
   };
   return {
     difficulty: raw?.difficulty && VALID_DIFFS.includes(raw.difficulty) ? raw.difficulty : prev.difficulty,
     genRepairSeconds: raw?.genRepairSeconds === 90 ? 90 : raw?.genRepairSeconds === 60 ? 60 : prev.genRepairSeconds,
     botBackfill: typeof raw?.botBackfill === 'boolean' ? raw.botBackfill : prev.botBackfill,
     isPublic: typeof raw?.isPublic === 'boolean' ? raw.isPublic : prev.isPublic,
+    mapId: raw?.mapId && VALID_MAPS.includes(raw.mapId) ? raw.mapId : (prev.mapId ?? 'blackforge'),
   };
 }
 
@@ -782,11 +786,18 @@ export class RoomManager {
         };
 
     const matchId = `match_${room.roomCode}_${this.matchCounter++}`;
+    const chosenMapId: MapId =
+      room.settings.mapId === 'random'
+        ? pickRandomMapId()
+        : room.settings.mapId && room.settings.mapId !== 'blackforge'
+          ? room.settings.mapId
+          : 'blackforge';
     room.phase = 'playing';
     room.sim = new ServerTrialSimulation(
       {
         matchId,
         roomCode: room.roomCode,
+        mapId: chosenMapId,
         difficulty: room.settings.difficulty,
         genRepairSeconds: room.settings.genRepairSeconds,
         killerId: chosenKillerId,
@@ -1049,6 +1060,7 @@ export class RoomManager {
         difficulty: room.settings.difficulty,
         genRepairSeconds: room.settings.genRepairSeconds,
         botBackfill: room.settings.botBackfill,
+        mapId: room.settings.mapId ?? 'blackforge',
       });
     }
     return out;

@@ -32,6 +32,13 @@ export class CollisionWorld {
   private boxMap = new Map<string, BoxCollider>();
   private nextId = 1;
 
+  clear(): void {
+    this.boxes = [];
+    this.cylinders = [];
+    this.boxMap.clear();
+    this.nextId = 1;
+  }
+
   addBox(
     cx: number,
     cy: number,

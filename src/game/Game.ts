@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SpatialAudio } from '../audio/SpatialAudio';
 import { EventBus } from '../core/EventBus';
-import { GAME_CONFIG, type GameMode, type GameRole, type TrialSettings } from '../core/GameConfig';
+import { GAME_CONFIG, type GameMode, type GameRole, type MapId, type TrialSettings } from '../core/GameConfig';
 import { InputManager } from '../core/InputManager';
 import { type GameSettings, type MaxFpsLimit, SettingsManager } from '../core/SettingsManager';
 import type { PalletEntity, WorldInteractable } from '../core/Types';
@@ -22,6 +22,7 @@ import { SandboxHUD } from '../ui/SandboxHUD';
 import { SettingsUI } from '../ui/SettingsUI';
 import { CollisionWorld } from '../world/CollisionWorld';
 import { type BuiltMap, MapBuilder } from '../world/MapBuilder';
+import { getMapLayout } from '../world/MapLayoutData';
 import { OnlineTrialManager } from './OnlineTrialManager';
 import { PlayerController } from './PlayerController';
 import { TrialManager } from './TrialManager';
@@ -30,6 +31,8 @@ export class Game {
   private eventBus: EventBus;
   private renderEngine: RenderEngine;
   private collision: CollisionWorld;
+  private mapBuilder: MapBuilder;
+  private currentMapId: MapId = 'blackforge';
   private map: BuiltMap;
   private input: InputManager;
   private sandboxPlayer: PlayerController;
@@ -83,8 +86,9 @@ export class Game {
     this.audio = new SpatialAudio();
     this.assetManager = new CharacterAssetManager();
 
-    const mapBuilder = new MapBuilder(this.renderEngine.scene, this.collision);
-    this.map = mapBuilder.buildMacMillanFoundry();
+    this.mapBuilder = new MapBuilder(this.renderEngine.scene, this.collision);
+    this.map = this.mapBuilder.buildMap('blackforge');
+    this.renderEngine.applyMapTheme(getMapLayout('blackforge').theme);
 
     this.input = new InputManager(this.renderEngine.renderer.domElement, this.eventBus);
 
@@ -197,7 +201,7 @@ export class Game {
       uiRoot,
       {
         onStartTrial: (settings) => void this.startBotTrial(settings),
-        onStartSandbox: (role) => this.startSandbox(role),
+        onStartSandbox: (role, mapId) => this.startSandbox(role, mapId),
         onOpenMultiplayer: () => this.openMultiplayerLobby(),
         onResumeActive: () => this.resumeActiveSession(),
         onRestartActive: () => this.restartActiveSession(),
@@ -503,6 +507,15 @@ export class Game {
     void this.startBotTrial(settings);
   }
 
+  private ensureMapLoaded(mapId: MapId): void {
+    if (this.currentMapId === mapId && this.map) {
+      return;
+    }
+    this.map = this.mapBuilder.buildMap(mapId);
+    this.currentMapId = mapId;
+    this.renderEngine.applyMapTheme(getMapLayout(mapId).theme);
+  }
+
   private async startBotTrial(settings: TrialSettings): Promise<void> {
     if (this.isLoading) return;
     this.isLoading = true;
@@ -510,18 +523,20 @@ export class Game {
     this.input.resetCrouch();
     this.input.setActive(false);
 
+    const targetMapId: MapId = settings.mapId ?? 'blackforge';
+    const mapMeta = getMapLayout(targetMapId);
     const diffTh = settings.difficulty === 'easy' ? 'ง่าย' : settings.difficulty === 'hard' ? 'ยาก' : 'ปานกลาง';
     const kDef = KILLER_BY_ID[settings.killerId];
     const roleHeader = settings.tutorialDrillId
       ? `TRAINING DRILL • ${TUTORIAL_DRILL_BY_ID[settings.tutorialDrillId].levelLabelTh.toUpperCase()}`
       : settings.playerRole === 'survivor'
-        ? `BLACKFORGE FOUNDRY • 4v1 SURVIVOR TRIAL (ระดับ${diffTh})`
-        : `BLACKFORGE FOUNDRY • 4v1 ${kDef.nameEn.toUpperCase()} TRIAL (ระดับ${diffTh})`;
+        ? `${mapMeta.nameEn.toUpperCase()} • 4v1 SURVIVOR TRIAL (ระดับ${diffTh})`
+        : `${mapMeta.nameEn.toUpperCase()} • 4v1 ${kDef.nameEn.toUpperCase()} TRIAL (ระดับ${diffTh})`;
 
     try {
       await this.loadingUI.runSequence(roleHeader, settings.playerRole, [
         {
-          label: 'กำลังรีเซ็ตแผนที่ Blackforge Foundry (7 Generators • 9 Hooks • 11 Pallets)...',
+          label: `กำลังเตรียมแผนที่ ${mapMeta.nameTh} (${mapMeta.nameEn}) — 7 Generators • 9 Hooks • 11 Pallets...`,
           targetPct: 32,
           delayMs: 260,
           work: () => {
@@ -534,8 +549,9 @@ export class Game {
               this.onlineTrialManager = null;
               this.mpClient.leaveRoom();
             }
+            this.ensureMapLoaded(targetMapId);
             this.activeMode = 'trial_bots';
-            this.activeTrialSettings = settings;
+            this.activeTrialSettings = { ...settings, mapId: targetMapId };
             this.summaryShown = false;
             this.sandboxPlayer.setEnabled(false);
           },
@@ -615,6 +631,9 @@ export class Game {
       this.onlineTrialManager.dispose();
       this.onlineTrialManager = null;
     }
+    const targetMapId: MapId = payload.mapId ?? 'blackforge';
+    const mapMeta = getMapLayout(targetMapId);
+    this.ensureMapLoaded(targetMapId);
     this.activeMode = 'online_trial';
     this.activeTrialSettings = null;
     this.summaryShown = false;
@@ -639,13 +658,13 @@ export class Game {
     const kDef = KILLER_BY_ID[payload.killerId];
     const header =
       payload.localRole === 'survivor'
-        ? `ONLINE 4v1 • ห้อง ${payload.roomCode} • SURVIVOR TRIAL`
-        : `ONLINE 4v1 • ห้อง ${payload.roomCode} • ${kDef.nameEn.toUpperCase()}`;
+        ? `ONLINE 4v1 • ${mapMeta.nameEn.toUpperCase()} • ห้อง ${payload.roomCode}`
+        : `ONLINE 4v1 • ${mapMeta.nameEn.toUpperCase()} • ${kDef.nameEn.toUpperCase()}`;
 
     try {
       await this.loadingUI.runSequence(header, payload.localRole, [
         {
-          label: `เชื่อมต่อห้องออนไลน์ ${payload.roomCode} และซิงก์แผนที่ Blackforge Foundry...`,
+          label: `เชื่อมต่อห้องออนไลน์ ${payload.roomCode} และซิงก์แผนที่ ${mapMeta.nameTh}...`,
           targetPct: 55,
           delayMs: 140,
         },
@@ -680,7 +699,7 @@ export class Game {
     );
   }
 
-  private startSandbox(role: GameRole): void {
+  private startSandbox(role: GameRole, mapId?: MapId): void {
     if (this.isLoading) return;
     this.audio.init();
     this.input.resetCrouch();
@@ -693,6 +712,10 @@ export class Game {
       this.onlineTrialManager.dispose();
       this.onlineTrialManager = null;
       this.mpClient.leaveRoom();
+    }
+
+    if (mapId) {
+      this.ensureMapLoaded(mapId);
     }
 
     this.activeMode = 'sandbox';
@@ -710,7 +733,7 @@ export class Game {
     this.hud.setMode('playing', true);
     this.input.requestPointerLock();
     this.hud.setPointerLocked(this.input.isPointerLocked(), true);
-    this.hud.showToast('เข้าสู่โหมดสำรวจอิสระ (Sandbox) — กด Tab สลับฝั่ง • กด M เปิด Model Studio');
+    this.hud.showToast(`เข้าสู่โหมดสำรวจอิสระ: ${this.map.nameTh} (${this.map.nameEn}) — กด Tab สลับฝั่ง • กด M เปิด Studio`);
   }
 
   private resumeActiveSession(): void {

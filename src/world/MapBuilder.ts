@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GAME_CONFIG } from '../core/GameConfig';
+import { GAME_CONFIG, type MapId } from '../core/GameConfig';
 import type {
   ChestEntity,
   ExitGateEntity,
@@ -25,9 +25,15 @@ import {
 } from '../engine/ProceduralModels';
 import { TextureFactory } from '../engine/TextureFactory';
 import type { CollisionWorld } from './CollisionWorld';
-import { lookupZoneName, MACMILLAN_LAYOUT, type WallMaterialKind } from './MapLayoutData';
+import {
+  getMapLayout,
+  lookupZoneName,
+  type MapLayoutBlueprint,
+  type WallMaterialKind,
+} from './MapLayoutData';
 
 export interface BuiltMap {
+  id: MapId;
   nameTh: string;
   nameEn: string;
   zones: MapZone[];
@@ -42,6 +48,7 @@ export interface BuiltMap {
   allInteractables: WorldInteractable[];
   survivorSpawns: THREE.Vector3[];
   killerSpawn: THREE.Vector3;
+  trapperMapTrapSpots: Array<[number, number]>;
 }
 
 export class MapBuilder {
@@ -52,6 +59,8 @@ export class MapBuilder {
   private woodMat: THREE.MeshStandardMaterial;
   private concreteMat: THREE.MeshStandardMaterial;
   private ironMat: THREE.MeshStandardMaterial;
+  private sharedMaterials: Set<THREE.Material>;
+  private mapRoot: THREE.Group | null = null;
 
   private zones: MapZone[] = [];
   private generators: GeneratorEntity[] = [];
@@ -105,14 +114,70 @@ export class MapBuilder {
       roughness: 0.72,
       metalness: 0.68,
     });
+    this.sharedMaterials = new Set<THREE.Material>([
+      this.brickMat,
+      this.metalWallMat,
+      this.woodMat,
+      this.concreteMat,
+      this.ironMat,
+    ]);
+  }
+
+  clearCurrentMap(): void {
+    if (this.mapRoot) {
+      const disposedMats = new Set<THREE.Material>();
+      this.mapRoot.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          mesh.geometry?.dispose();
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) {
+            if (mat && !this.sharedMaterials.has(mat) && !disposedMats.has(mat)) {
+              disposedMats.add(mat);
+              mat.dispose();
+            }
+          }
+        }
+      });
+      this.scene.remove(this.mapRoot);
+      this.mapRoot = null;
+    }
+    this.collision.clear();
+    this.zones = [];
+    this.generators = [];
+    this.hooks = [];
+    this.pallets = [];
+    this.windows = [];
+    this.exitGates = [];
+    this.lockers = [];
+    this.chests = [];
+    this.hatchSpots = [];
   }
 
   buildMacMillanFoundry(): BuiltMap {
-    this.zones = MACMILLAN_LAYOUT.zones.map((z) => ({ ...z }));
-    this.buildGroundAndArchitectureVisuals();
-    this.buildWallsAndCratesFromLayout();
-    this.buildInteractablesFromLayout();
-    this.placeForestAndPropsFromLayout();
+    return this.buildMap('blackforge');
+  }
+
+  buildMap(mapId: MapId = 'blackforge'): BuiltMap {
+    this.clearCurrentMap();
+    const layout = getMapLayout(mapId);
+
+    // Apply per-map PBR material color tints
+    this.brickMat.color.setHex(layout.theme.brickTint);
+    this.metalWallMat.color.setHex(layout.theme.metalTint);
+    this.woodMat.color.setHex(layout.theme.woodTint);
+    this.concreteMat.color.setHex(layout.theme.groundTint);
+
+    const root = new THREE.Group();
+    root.name = `map_${layout.id}`;
+    this.scene.add(root);
+    this.mapRoot = root;
+
+    this.zones = layout.zones.map((z) => ({ ...z }));
+    this.buildGroundAndArchitectureVisuals(layout, root);
+    this.buildWallsAndCratesFromLayout(layout, root);
+    this.buildInteractablesFromLayout(layout, root);
+    this.placeForestAndPropsFromLayout(layout, root);
 
     const allInteractables: WorldInteractable[] = [
       ...this.generators,
@@ -126,8 +191,9 @@ export class MapBuilder {
     ];
 
     return {
-      nameTh: MACMILLAN_LAYOUT.nameTh,
-      nameEn: MACMILLAN_LAYOUT.nameEn,
+      id: layout.id,
+      nameTh: layout.nameTh,
+      nameEn: layout.nameEn,
       zones: this.zones,
       generators: this.generators,
       hooks: this.hooks,
@@ -138,8 +204,9 @@ export class MapBuilder {
       chests: this.chests,
       hatchSpots: this.hatchSpots,
       allInteractables,
-      survivorSpawns: MACMILLAN_LAYOUT.survivorSpawns.map(([x, z]) => new THREE.Vector3(x, 0, z)),
-      killerSpawn: new THREE.Vector3(MACMILLAN_LAYOUT.killerSpawn[0], 0, MACMILLAN_LAYOUT.killerSpawn[1]),
+      survivorSpawns: layout.survivorSpawns.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+      killerSpawn: new THREE.Vector3(layout.killerSpawn[0], 0, layout.killerSpawn[1]),
+      trapperMapTrapSpots: layout.trapperMapTrapSpots.map(([x, z]) => [x, z]),
     };
   }
 
@@ -154,6 +221,7 @@ export class MapBuilder {
   }
 
   private addWall(
+    root: THREE.Group,
     cx: number,
     cz: number,
     lenX: number,
@@ -166,28 +234,29 @@ export class MapBuilder {
     mesh.position.set(cx, height * 0.5, cz);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    this.scene.add(mesh);
+    root.add(mesh);
     this.collision.addBox(cx, height * 0.5, cz, lenX, height, lenZ, 'wall', blocksCamera);
     return mesh;
   }
 
-  private addCrateStack(cx: number, cz: number, w = 1.6, h = 1.8, d = 1.6): void {
+  private addCrateStack(root: THREE.Group, cx: number, cz: number, w = 1.6, h = 1.8, d = 1.6): void {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.woodMat);
     mesh.position.set(cx, h * 0.5, cz);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    this.scene.add(mesh);
+    root.add(mesh);
     this.collision.addBox(cx, h * 0.5, cz, w, h, d, 'prop', true);
   }
 
-  private buildGroundAndArchitectureVisuals(): void {
+  private buildGroundAndArchitectureVisuals(layout: MapLayoutBlueprint, root: THREE.Group): void {
     const tex = TextureFactory.get();
     const size = GAME_CONFIG.MAP_SIZE;
 
-    // Ground plane with full PBR Normal + Roughness
+    // Ground plane with full PBR Normal + Roughness tinted per map biome
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(size + 36, size + 36),
       new THREE.MeshStandardMaterial({
+        color: layout.theme.groundTint,
         map: tex.groundSet.map,
         normalMap: tex.groundSet.normalMap,
         normalScale: new THREE.Vector2(1.1, 1.1),
@@ -198,57 +267,55 @@ export class MapBuilder {
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
-    this.scene.add(ground);
+    root.add(ground);
 
-    // Main Foundry floor, steel roof rafters & warm overhead light
-    const foundryFloor = new THREE.Mesh(new THREE.BoxGeometry(20.2, 0.06, 16.2), this.concreteMat);
-    foundryFloor.position.set(0, 0.03, 0);
-    foundryFloor.receiveShadow = true;
-    this.scene.add(foundryFloor);
-
-    for (const rz of [-6, -2, 2, 6]) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(20.4, 0.25, 0.35), this.ironMat);
-      beam.position.set(0, 4.3 + 0.12, rz);
-      beam.castShadow = true;
-      this.scene.add(beam);
+    for (const fl of layout.structures.floors) {
+      const mat =
+        fl.material === 'wood' ? this.woodMat : fl.material === 'brick' ? this.brickMat : this.concreteMat;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(fl.w, 0.06, fl.d), mat);
+      mesh.position.set(fl.cx, 0.03, fl.cz);
+      mesh.receiveShadow = true;
+      root.add(mesh);
     }
 
-    const foundryLight = new THREE.PointLight(0xffb066, 3.2, 20, 1.6);
-    foundryLight.position.set(0, 3.8, 0);
-    this.scene.add(foundryLight);
-
-    // Killer Shack floor, slanted roof & amber bulb
-    const shackFloor = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.06, 10.2), this.woodMat);
-    shackFloor.position.set(-28, 0.03, -28);
-    shackFloor.receiveShadow = true;
-    this.scene.add(shackFloor);
-
-    const shackRoof = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.2, 10.8), this.metalWallMat);
-    shackRoof.position.set(-28, 3.8 + 0.12, -28);
-    shackRoof.castShadow = true;
-    this.scene.add(shackRoof);
-
-    const shackLight = new THREE.PointLight(0xff8c42, 2.2, 14, 1.8);
-    shackLight.position.set(-28, 3.2, -28);
-    this.scene.add(shackLight);
-  }
-
-  private buildWallsAndCratesFromLayout(): void {
-    for (const w of MACMILLAN_LAYOUT.walls) {
-      this.addWall(w.cx, w.cz, w.lenX, w.lenZ, w.height, this.materialFor(w.material), w.blocksCamera ?? true);
+    for (const rf of layout.structures.roofs) {
+      const mat =
+        rf.material === 'iron'
+          ? this.ironMat
+          : rf.material === 'wood'
+            ? this.woodMat
+            : rf.material === 'brick'
+              ? this.brickMat
+              : this.metalWallMat;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(rf.w, rf.h, rf.d), mat);
+      mesh.position.set(rf.cx, rf.y, rf.cz);
+      mesh.castShadow = true;
+      root.add(mesh);
     }
-    for (const c of MACMILLAN_LAYOUT.crates) {
-      this.addCrateStack(c.cx, c.cz, c.w, c.h, c.d);
+
+    for (const lt of layout.structures.lights) {
+      const pl = new THREE.PointLight(lt.color, lt.intensity, lt.distance, lt.decay);
+      pl.position.set(lt.x, lt.y, lt.z);
+      root.add(pl);
     }
   }
 
-  private buildInteractablesFromLayout(): void {
+  private buildWallsAndCratesFromLayout(layout: MapLayoutBlueprint, root: THREE.Group): void {
+    for (const w of layout.walls) {
+      this.addWall(root, w.cx, w.cz, w.lenX, w.lenZ, w.height, this.materialFor(w.material), w.blocksCamera ?? true);
+    }
+    for (const c of layout.crates) {
+      this.addCrateStack(root, c.cx, c.cz, c.w, c.h, c.d);
+    }
+  }
+
+  private buildInteractablesFromLayout(layout: MapLayoutBlueprint, root: THREE.Group): void {
     // Windows
-    for (const w of MACMILLAN_LAYOUT.windows) {
+    for (const w of layout.windows) {
       const { group, auraMesh } = createWindowModel(w.width);
       group.position.set(w.cx, 0, w.cz);
       group.rotation.y = w.rotY;
-      this.scene.add(group);
+      root.add(group);
       this.collision.addRotatedBoxAsBounds(w.cx, 0.55, w.cz, w.width, 1.1, 0.42, w.rotY, 'window_base', false);
 
       const normal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), w.rotY);
@@ -271,11 +338,11 @@ export class MapBuilder {
     }
 
     // Pallets
-    for (const p of MACMILLAN_LAYOUT.pallets) {
+    for (const p of layout.pallets) {
       const { group, plankGroup, auraMesh } = createPalletModel();
       group.position.set(p.cx, 0, p.cz);
       group.rotation.y = p.rotY;
-      this.scene.add(group);
+      root.add(group);
 
       const colliderId = this.collision.addRotatedBoxAsBounds(
         p.cx,
@@ -311,11 +378,11 @@ export class MapBuilder {
     }
 
     // Lockers
-    for (const l of MACMILLAN_LAYOUT.lockers) {
+    for (const l of layout.lockers) {
       const { group, leftDoor, rightDoor, auraMesh } = createLockerModel();
       group.position.set(l.cx, 0, l.cz);
       group.rotation.y = l.rotY;
-      this.scene.add(group);
+      root.add(group);
       this.collision.addRotatedBoxAsBounds(l.cx, 1.2, l.cz, 1.08, 2.4, 0.88, l.rotY, 'prop', true);
       const frontNormal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), l.rotY);
 
@@ -340,11 +407,11 @@ export class MapBuilder {
     }
 
     // Chests
-    for (const c of MACMILLAN_LAYOUT.chests) {
+    for (const c of layout.chests) {
       const { group, lidMesh, auraMesh } = createChestModel();
       group.position.set(c.cx, 0, c.cz);
       group.rotation.y = c.rotY;
-      this.scene.add(group);
+      root.add(group);
       this.collision.addRotatedBoxAsBounds(c.cx, 0.35, c.cz, 1.2, 0.7, 0.72, c.rotY, 'prop', false);
 
       this.chests.push({
@@ -366,11 +433,11 @@ export class MapBuilder {
     }
 
     // Generators
-    for (const g of MACMILLAN_LAYOUT.generators) {
+    for (const g of layout.generators) {
       const { group, pistons, lampLight, bulbMeshes, corruptCage, auraMesh } = createGeneratorModel();
       group.position.set(g.x, 0, g.z);
       group.rotation.y = g.rotY;
-      this.scene.add(group);
+      root.add(group);
       this.collision.addRotatedBoxAsBounds(g.x, 0.7, g.z, 1.6, 1.4, 1.2, g.rotY, 'prop', false);
 
       const slotOffsets = [
@@ -406,11 +473,11 @@ export class MapBuilder {
     }
 
     // Hooks
-    for (const h of MACMILLAN_LAYOUT.hooks) {
+    for (const h of layout.hooks) {
       const { group, hookPoint, lanternLight, auraMesh } = createHookModel();
       group.position.set(h.x, 0, h.z);
       group.rotation.y = h.rotY;
-      this.scene.add(group);
+      root.add(group);
       this.collision.addCylinder(h.x, h.z, 0.34, 3.2, 'hook', false);
 
       const worldHookPoint = hookPoint
@@ -438,11 +505,11 @@ export class MapBuilder {
     }
 
     // Exit Gates
-    for (const def of MACMILLAN_LAYOUT.exitGates) {
+    for (const def of layout.exitGates) {
       const { group, doorMesh, statusBulbs, gateLight, auraMesh } = createExitGateModel();
       group.position.set(def.x, 0, def.z);
       group.rotation.y = def.rotY;
-      this.scene.add(group);
+      root.add(group);
 
       const doorColliderId = this.collision.addRotatedBoxAsBounds(
         def.x,
@@ -487,11 +554,11 @@ export class MapBuilder {
     }
 
     // Hatch Spots
-    MACMILLAN_LAYOUT.hatchSpots.forEach((pt, idx) => {
+    layout.hatchSpots.forEach((pt, idx) => {
       const { group, lidMesh, hatchLight, mistColumn, auraMesh } = createHatchModel();
       group.position.set(pt.x, 0, pt.z);
       group.visible = idx === 0;
-      this.scene.add(group);
+      root.add(group);
 
       this.hatchSpots.push({
         id: pt.id,
@@ -514,11 +581,11 @@ export class MapBuilder {
     });
   }
 
-  private placeForestAndPropsFromLayout(): void {
-    MACMILLAN_LAYOUT.trees.forEach(([x, z], i) => {
+  private placeForestAndPropsFromLayout(layout: MapLayoutBlueprint, root: THREE.Group): void {
+    layout.trees.forEach(([x, z], i) => {
       const tree = createDeadTree(i + 1);
       tree.position.set(x, 0, z);
-      this.scene.add(tree);
+      root.add(tree);
       this.collision.addCylinder(x, z, 0.45, 5.5, 'tree', false);
     });
 
@@ -527,12 +594,12 @@ export class MapBuilder {
       roughness: 0.72,
       metalness: 0.55,
     });
-    for (const [bx, bz] of MACMILLAN_LAYOUT.barrels) {
+    for (const [bx, bz] of layout.barrels) {
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 1.05, 10), barrelMat);
       barrel.position.set(bx, 0.525, bz);
       barrel.castShadow = true;
       barrel.receiveShadow = true;
-      this.scene.add(barrel);
+      root.add(barrel);
       this.collision.addCylinder(bx, bz, 0.42, 1.1, 'prop', false);
     }
 
@@ -545,7 +612,7 @@ export class MapBuilder {
       const tree = createDeadTree(i + 40);
       tree.position.set(tx, 0, tz);
       tree.scale.setScalar(1.35);
-      this.scene.add(tree);
+      root.add(tree);
     }
   }
 }

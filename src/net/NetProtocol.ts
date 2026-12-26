@@ -1,4 +1,4 @@
-import type { BotDifficulty, GameRole, HealthState, KillerId, MovementStance } from '../core/GameConfig';
+import type { BotDifficulty, GameRole, HealthState, KillerId, MapId, MovementStance } from '../core/GameConfig';
 import type { SkillCheckSnapshot } from '../core/Types';
 import type { DBDAnimState } from '../engine/CharacterAnimationController';
 import type { SurvivorItemId } from '../items/ItemsData';
@@ -14,6 +14,7 @@ export interface RoomSettings {
   genRepairSeconds: 60 | 90;
   botBackfill: boolean;
   isPublic: boolean;
+  mapId?: MapId | 'random';
 }
 
 export interface RoomSlotSnapshot {
@@ -61,6 +62,7 @@ export interface PublicRoomSummary {
   difficulty: BotDifficulty;
   genRepairSeconds: 60 | 90;
   botBackfill: boolean;
+  mapId?: MapId | 'random';
 }
 
 export interface NetInputPacket {
@@ -82,6 +84,7 @@ export type NetDiscreteAction = 'space' | 'interact_tap' | 'ability';
 export interface MatchStartPayload {
   matchId: string;
   roomCode: string;
+  mapId?: MapId;
   killerId: KillerId;
   genRepairSeconds: 60 | 90;
   difficulty: BotDifficulty;

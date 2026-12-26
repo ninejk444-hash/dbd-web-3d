@@ -1,10 +1,11 @@
-import type { BotDifficulty, GameRole, KillerId } from '../core/GameConfig';
+import type { BotDifficulty, GameRole, KillerId, MapId } from '../core/GameConfig';
 import { ITEM_BY_ID } from '../items/ItemsData';
 import { KILLER_BY_ID, KILLERS_LIST } from '../killers/KillersData';
 import type { ConnectionStatus, MultiplayerClient } from '../net/MultiplayerClient';
 import type { PublicRoomSummary, RoomSettings, RoomSlotSnapshot, RoomStateSnapshot } from '../net/NetProtocol';
 import { ALL_PERKS_MAP, type AnyPerkId, type PlayerLoadout } from '../perks/PerksData';
 import type { PerkTier, ProgressionManager } from '../progression/ProgressionManager';
+import { getMapLayout, MAPS_LIST } from '../world/MapLayoutData';
 import { DBD_MENU_ICONS, getItemIcon, getKillerIcon, getPerkIcon } from './DbdIcons';
 
 export interface MultiplayerLobbyCallbacks {
@@ -70,6 +71,7 @@ export class MultiplayerLobbyUI {
     genRepairSeconds: 60,
     botBackfill: true,
     isPublic: true,
+    mapId: 'blackforge',
   };
 
   private nameInput!: HTMLInputElement;
@@ -203,6 +205,17 @@ export class MultiplayerLobbyUI {
               <div class="pill-toggle-group" id="mp-create-role">
                 <button class="toggle-pill active" data-role="survivor">${DBD_MENU_ICONS.survivorRole} Survivor</button>
                 <button class="toggle-pill" data-role="killer">${DBD_MENU_ICONS.killerRole} Killer</button>
+              </div>
+            </div>
+
+            <div class="mp-config-row">
+              <span>แผนที่ (MAP):</span>
+              <div class="pill-toggle-group" id="mp-create-map">
+                ${MAPS_LIST.map(
+                  (m) =>
+                    `<button class="toggle-pill ${m.id === 'blackforge' ? 'active' : ''}" data-map="${m.id}" title="${m.descTh}">${m.shortLabelTh}</button>`,
+                ).join('')}
+                <button class="toggle-pill" data-map="random">สุ่ม</button>
               </div>
             </div>
 
@@ -359,6 +372,13 @@ export class MultiplayerLobbyUI {
       btn.addEventListener('click', () => {
         this.createRole = btn.dataset.role as GameRole;
         this.backdropEl.querySelectorAll('#mp-create-role .toggle-pill').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+    this.backdropEl.querySelectorAll<HTMLButtonElement>('#mp-create-map .toggle-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.createSettings.mapId = btn.dataset.map as MapId | 'random';
+        this.backdropEl.querySelectorAll('#mp-create-map .toggle-pill').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
       });
     });
@@ -589,6 +609,7 @@ export class MultiplayerLobbyUI {
     this.publicRoomsListEl.innerHTML = this.publicRooms
       .map((r) => {
         const kDef = KILLER_BY_ID[r.killerId];
+        const mapLabel = r.mapId === 'random' ? 'สุ่มแผนที่' : getMapLayout(r.mapId).shortLabelTh;
         const statusTxt =
           r.phase === 'playing'
             ? 'IN TRIAL'
@@ -607,7 +628,7 @@ export class MultiplayerLobbyUI {
                 <span class="mp-pr-status">${statusTxt}</span>
               </div>
               <div class="mp-pr-sub">
-                ${r.humanCount}/5 ผู้เล่น • ${kDef.nameEn} • ซ่อมไฟ ${r.genRepairSeconds} วิ • ${r.botBackfill ? 'AI Backfill' : '5 คนจริง'}
+                ${r.humanCount}/5 ผู้เล่น • ${mapLabel} • ${kDef.nameEn} • ซ่อมไฟ ${r.genRepairSeconds} วิ • ${r.botBackfill ? 'AI Backfill' : '5 คนจริง'}
               </div>
             </div>
             <button class="mini-btn primary mp-join-public-btn" data-code="${escapeHtml(r.roomCode)}" ${canJoin ? '' : 'disabled'}>
@@ -633,9 +654,13 @@ export class MultiplayerLobbyUI {
     const isHost = myId === room.hostClientId;
     const diffTh = room.settings.difficulty === 'easy' ? 'ง่าย' : room.settings.difficulty === 'hard' ? 'ยาก' : 'ปานกลาง';
 
+    const roomMapId = room.settings.mapId ?? 'blackforge';
+    const roomMapLabel = roomMapId === 'random' ? 'RANDOM MAP' : getMapLayout(roomMapId).nameEn.toUpperCase();
+
     this.roomCodeValueEl.textContent = room.roomCode;
     this.roomMetaBadgesEl.innerHTML = `
       <span class="mp-badge">PLAYERS ${room.humanCount} / 5</span>
+      <span class="mp-badge">${roomMapLabel}</span>
       <span class="mp-badge ${room.settings.botBackfill ? 'green' : ''}">${room.settings.botBackfill ? 'AI BACKFILL: ON' : 'AI BACKFILL: OFF'}</span>
       <span class="mp-badge">GEN ${room.settings.genRepairSeconds}s • AI ${diffTh}</span>
     `;
@@ -679,6 +704,16 @@ export class MultiplayerLobbyUI {
       <div class="mp-col-title">ROOM SETTINGS (${isHost ? 'HOST' : 'READ-ONLY'})</div>
       <div class="mp-host-grid">
         <div class="mp-config-row compact">
+          <span>แผนที่:</span>
+          <div class="pill-toggle-group">
+            ${MAPS_LIST.map(
+              (m) =>
+                `<button class="toggle-pill mp-host-map ${roomMapId === m.id ? 'active' : ''}" data-map="${m.id}" ${isHost ? '' : 'disabled'}>${m.shortLabelTh}</button>`,
+            ).join('')}
+            <button class="toggle-pill mp-host-map ${roomMapId === 'random' ? 'active' : ''}" data-map="random" ${isHost ? '' : 'disabled'}>สุ่ม</button>
+          </div>
+        </div>
+        <div class="mp-config-row compact">
           <span>ความยากบอท:</span>
           <div class="pill-toggle-group">
             ${(['easy', 'normal', 'hard'] as BotDifficulty[])
@@ -714,6 +749,11 @@ export class MultiplayerLobbyUI {
     `;
 
     if (isHost) {
+      this.hostControlsEl.querySelectorAll<HTMLButtonElement>('.mp-host-map').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.net.updateRoomSettings({ mapId: b.dataset.map as MapId | 'random' });
+        });
+      });
       this.hostControlsEl.querySelectorAll<HTMLButtonElement>('.mp-host-diff').forEach((b) => {
         b.addEventListener('click', () => {
           this.net.updateRoomSettings({ difficulty: b.dataset.diff as BotDifficulty });

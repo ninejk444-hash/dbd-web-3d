@@ -5,6 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { GraphicsPreset, ParticleDensity, ShadowQuality } from '../core/SettingsManager';
+import type { MapThemeBlueprint } from '../world/MapLayoutData';
 import { TextureFactory } from './TextureFactory';
 
 /**
@@ -82,7 +83,11 @@ export class RenderEngine {
   private mistParticles: THREE.Points;
   private mistPositions: Float32Array;
   private groundFogWisps: FogWisp[] = [];
+  private hemiLight: THREE.HemisphereLight;
   private moonLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
+  private moonMat!: THREE.MeshBasicMaterial;
+  private haloMat!: THREE.MeshBasicMaterial;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private skyMeshes: THREE.Mesh[] = [];
   private contextLost = false;
@@ -132,8 +137,8 @@ export class RenderEngine {
     this.setupNightEnvironmentIBL();
 
     // 2. Key Moonlight + Cold Sky Fill + Subtle Back Rim Light
-    const hemi = new THREE.HemisphereLight(0x5578a8, 0x1e2420, 0.85);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x5578a8, 0x1e2420, 0.85);
+    this.scene.add(this.hemiLight);
 
     this.moonLight = new THREE.DirectionalLight(0x9bc2f2, 1.55);
     this.moonLight.position.set(36, 52, -28);
@@ -152,9 +157,9 @@ export class RenderEngine {
     this.scene.add(this.moonLight);
 
     // Subtle warm distant rim light so silhouettes pop in the dark
-    const rimLight = new THREE.DirectionalLight(0x475c7a, 0.45);
-    rimLight.position.set(-40, 24, 38);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x475c7a, 0.45);
+    this.rimLight.position.set(-40, 24, 38);
+    this.scene.add(this.rimLight);
 
     // 3. Night Sky Moon + Floating Ash Embers + Low Creeping Ground Mist
     this.createNightSky();
@@ -225,26 +230,48 @@ export class RenderEngine {
 
   private createNightSky(): void {
     const moonGeo = new THREE.SphereGeometry(5.5, 24, 24);
-    const moonMat = new THREE.MeshBasicMaterial({
+    this.moonMat = new THREE.MeshBasicMaterial({
       color: 0xd9ebff,
       fog: false,
     });
-    const moon = new THREE.Mesh(moonGeo, moonMat);
+    const moon = new THREE.Mesh(moonGeo, this.moonMat);
     moon.position.set(62, 68, -56);
     this.scene.add(moon);
     this.skyMeshes.push(moon);
 
     const haloGeo = new THREE.SphereGeometry(12.5, 20, 20);
-    const haloMat = new THREE.MeshBasicMaterial({
+    this.haloMat = new THREE.MeshBasicMaterial({
       color: 0x456996,
       transparent: true,
       opacity: 0.24,
       fog: false,
     });
-    const halo = new THREE.Mesh(haloGeo, haloMat);
+    const halo = new THREE.Mesh(haloGeo, this.haloMat);
     halo.position.copy(moon.position);
     this.scene.add(halo);
     this.skyMeshes.push(halo);
+  }
+
+  /**
+   * Dynamically re-themes sky, moon, fog density, lighting, and floating mist particles for the active map!
+   */
+  applyMapTheme(theme: MapThemeBlueprint): void {
+    const fogColor = new THREE.Color(theme.fogColor);
+    this.scene.background = fogColor;
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(fogColor);
+      this.scene.fog.density = theme.fogDensity;
+    } else {
+      this.scene.fog = new THREE.FogExp2(theme.fogColor, theme.fogDensity);
+    }
+    this.hemiLight.color.setHex(theme.hemiSkyColor);
+    this.hemiLight.groundColor.setHex(theme.hemiGroundColor);
+    this.moonLight.color.setHex(theme.moonLightColor);
+    this.rimLight.color.setHex(theme.rimLightColor);
+    this.moonMat?.color.setHex(theme.moonColor);
+    this.haloMat?.color.setHex(theme.haloColor);
+    const mistMat = this.mistParticles.material as THREE.PointsMaterial;
+    mistMat.color.setHex(theme.mistColor);
   }
 
   private createMistParticles(): { points: THREE.Points; positions: Float32Array } {

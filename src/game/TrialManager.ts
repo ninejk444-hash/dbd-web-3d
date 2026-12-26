@@ -607,12 +607,7 @@ export class TrialManager {
 
   private spawnTrapperBearTraps(): void {
     this.killer.trapsCarried = 2;
-    const mapTrapSpots: Array<[number, number]> = [
-      [-10, -8],
-      [12, -14],
-      [-18, 12],
-      [15, 16],
-    ];
+    const mapTrapSpots: Array<[number, number]> = this.map.trapperMapTrapSpots;
     for (let i = 0; i < 6; i++) {
       const built = createBearTrapModel();
       const carried = i < 2;
@@ -1608,7 +1603,8 @@ export class TrialManager {
             if (gate.state !== 'open') continue;
             const dx = Math.abs(surv.position.x - gate.mesh.position.x);
             const dz = Math.abs(surv.position.z - gate.mesh.position.z);
-            if (dx < 2.55 && dz < 1.85) {
+            const isSideGate = Math.abs(Math.sin(gate.rotationY)) > 0.5;
+            if (dx < (isSideGate ? 1.85 : 2.55) && dz < (isSideGate ? 2.55 : 1.85)) {
               surv.velocity.set(0, 0, 0);
               surv.health = 'escaped';
               if (isLocal) this.awardBP('survival', 5000, 'คลานหลบหนีผ่าน Exit Gate สำเร็จ!');
@@ -1772,7 +1768,8 @@ export class TrialManager {
           if (gate.state !== 'open') continue;
           const dx = Math.abs(surv.position.x - gate.mesh.position.x);
           const dz = Math.abs(surv.position.z - gate.mesh.position.z);
-          if (dx < 2.55 && dz < 1.65) {
+          const isSideGate = Math.abs(Math.sin(gate.rotationY)) > 0.5;
+          if (dx < (isSideGate ? 1.65 : 2.55) && dz < (isSideGate ? 2.55 : 1.65)) {
             surv.velocity.set(0, 0, 0);
             surv.health = 'escaped';
             if (isLocal) this.awardBP('survival', 5000, 'หลบหนีผ่าน Exit Gate สำเร็จ!');

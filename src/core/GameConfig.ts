@@ -97,6 +97,7 @@ export type GameMode = 'trial_bots' | 'online_trial' | 'sandbox';
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
 export type MovementStance = 'idle' | 'crouch' | 'walk' | 'sprint';
 export type KillerId = 'trapper' | 'wraith' | 'huntress' | 'hillbilly';
+export type MapId = 'blackforge' | 'blood_asylum' | 'graveyard_woods';
 export type HealthState = 'healthy' | 'injured' | 'dying' | 'hooked' | 'sacrificed' | 'escaped';
 
 import type { PlayerLoadout } from '../perks/PerksData';
@@ -108,6 +109,7 @@ export interface TrialSettings {
   difficulty: BotDifficulty;
   genRepairSeconds: 60 | 90;
   killerId: KillerId;
+  mapId?: MapId;
   loadout: PlayerLoadout;
   tutorialDrillId?: TutorialDrillId;
 }
