@@ -573,6 +573,7 @@ export class Game {
     }
 
     this.audio.setWorldAmbienceActive(true);
+    this.audio.setSoundtrackMood('trial_quiet');
     this.input.setActive(true);
     this.input.requestPointerLock();
     this.hud.setPointerLocked(this.input.isPointerLocked(), true);
@@ -659,6 +660,7 @@ export class Game {
     }
 
     this.audio.setWorldAmbienceActive(true);
+    this.audio.setSoundtrackMood('trial_quiet');
     this.input.setActive(true);
     this.input.requestPointerLock();
     this.hud.setPointerLocked(this.input.isPointerLocked(), true);
@@ -698,6 +700,7 @@ export class Game {
     this.hud.configureControlsLegend('sandbox', role);
     this.uiMode = 'playing';
     this.audio.setWorldAmbienceActive(true);
+    this.audio.setSoundtrackMood('trial_quiet');
     this.input.setActive(true);
     this.hud.setMode('playing', true);
     this.input.requestPointerLock();
@@ -711,6 +714,7 @@ export class Game {
     if (this.activeMode === 'online_trial' && !this.onlineTrialManager) return;
     this.uiMode = 'playing';
     this.audio.setWorldAmbienceActive(true);
+    this.audio.setSoundtrackMood('trial_quiet');
     this.input.setActive(true);
     this.hud.setMode('playing', true);
     this.input.requestPointerLock();
@@ -736,6 +740,7 @@ export class Game {
   private returnToLobby(keepOnlineRoom = false): void {
     this.wasReconnectingInTrial = false;
     this.audio.silenceContinuousLoops();
+    this.audio.setSoundtrackMood('lobby');
     if (this.trialManager) {
       this.trialManager.dispose();
       this.trialManager = null;
@@ -756,6 +761,7 @@ export class Game {
 
   private pauseToMenu(): void {
     this.audio.silenceContinuousLoops();
+    this.audio.setSoundtrackMood('lobby');
     this.uiMode = 'menu';
     this.input.setActive(false);
     const canResume =
@@ -859,6 +865,7 @@ export class Game {
     if (this.isLoading) return;
     this.returnModeAfterStudio = returnTo;
     this.uiMode = 'studio';
+    this.audio.setSoundtrackMood('lobby');
     this.input.setStudioMode(true);
     this.sandboxPlayer.setEnabled(true);
     this.sandboxPlayer.setStudioMode(true);
@@ -878,11 +885,13 @@ export class Game {
 
     if (this.returnModeAfterStudio === 'playing') {
       this.uiMode = 'playing';
+      this.audio.setSoundtrackMood('trial_quiet');
       this.input.setActive(true);
       this.hud.setMode('playing', true);
       this.input.requestPointerLock();
     } else {
       this.uiMode = 'menu';
+      this.audio.setSoundtrackMood('lobby');
       this.input.setActive(false);
       this.hud.setMode('menu', this.trialManager !== null || this.onlineTrialManager !== null);
     }
@@ -1019,8 +1028,9 @@ export class Game {
       this.fpsTimer = 0;
     }
 
-    // Always tick global toast timer across Menu, Modals, Summary & Gameplay!
+    // Always tick global toast timer & adaptive melancholic horror soundtrack!
     this.hud.tickToast(dt);
+    this.audio.updateSoundtrack(dt);
 
     // Pause simulation & skip redundant 3D GPU rendering while opaque loading screen is visible
     if (this.isLoading) {
@@ -1057,6 +1067,7 @@ export class Game {
         this.summaryShown = true;
         this.uiMode = 'summary';
         this.audio.silenceContinuousLoops();
+        this.audio.setSoundtrackMood(snap.summary.isVictory ? 'summary_win' : 'summary_loss');
         this.input.setActive(false);
         this.hud.showMatchSummary(
           snap.summary,
@@ -1088,6 +1099,7 @@ export class Game {
           this.summaryShown = true;
           this.uiMode = 'summary';
           this.audio.silenceContinuousLoops();
+          this.audio.setSoundtrackMood(snap.summary.isVictory ? 'summary_win' : 'summary_loss');
           this.input.setActive(false);
           const replaySettings = this.activeTrialSettings;
           this.hud.showMatchSummary(

@@ -1,4 +1,7 @@
 import type { GameRole } from '../core/GameConfig';
+import { HorrorSoundtrack, type SoundtrackMood } from './HorrorSoundtrack';
+
+export type { SoundtrackMood };
 
 export interface AudioVec3 {
   x: number;
@@ -65,6 +68,8 @@ export class SpatialAudio {
   private hatchPanner: PannerNode | null = null;
   private worldAmbienceGate: GainNode | null = null;
   private worldAmbienceActive = false;
+  private soundtrack: HorrorSoundtrack | null = null;
+  private soundtrackMood: SoundtrackMood = 'lobby';
 
   private initialized = false;
   private mixerSettings: AudioMixerSettings = {
@@ -140,6 +145,8 @@ export class SpatialAudio {
     this.startHorrorAmbience();
     this.startGeneratorHumLoop();
     this.startHatchHumLoop();
+    this.soundtrack = new HorrorSoundtrack(this.ctx, this.musicGain, this.noiseBuffer);
+    this.soundtrack.setMood(this.soundtrackMood);
     this.initialized = true;
   }
 
@@ -283,6 +290,20 @@ export class SpatialAudio {
     this.worldAmbienceGate.gain.setTargetAtTime(active ? 1 : 0, this.ctx.currentTime, 0.15);
   }
 
+  setSoundtrackMood(mood: SoundtrackMood): void {
+    this.soundtrackMood = mood;
+    if (!this.soundtrack) return;
+    this.soundtrack.setMood(mood);
+    if (mood !== 'trial_quiet') {
+      this.soundtrack.setTerrorDucking(0, false);
+    }
+  }
+
+  updateSoundtrack(dt: number): void {
+    if (!this.initialized || !this.ctx || !this.soundtrack || this.mixerSettings.muted) return;
+    this.soundtrack.update(dt);
+  }
+
   /**
    * 3D-Positioned Mechanical Generator Engine Loop:
    * Dynamically scales pitch, piston chug LFO speed, filter brightness & volume with repair progress!
@@ -382,6 +403,7 @@ export class SpatialAudio {
     this.heartbeatDubFired = false;
     this.heartbeatState = { active: false, intensity: 0, pulse: 0, shockwave: 1, bpm: 0 };
     this.setWorldAmbienceActive(false);
+    this.soundtrack?.setTerrorDucking(0, false);
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;
     this.genHumGain?.gain.setTargetAtTime(0, now, 0.08);
@@ -478,8 +500,9 @@ export class SpatialAudio {
     const terrorIntensity = st.terrorIntensity ?? 0;
     const canPlayAudio = this.initialized && this.ctx !== null && !this.mixerSettings.muted;
 
-    // 4. Authentic DBD Terror Radius Heartbeat (ALWAYS steps visual clock, fires audio when unmuted!)
+    // 4. Authentic Terror Radius Heartbeat (ALWAYS steps visual clock, fires audio when unmuted!)
     this.stepHeartbeatClock(dt, terrorIntensity, canPlayAudio);
+    this.soundtrack?.setTerrorDucking(terrorIntensity, Boolean(st.inChase));
 
     if (!canPlayAudio || !this.ctx) return;
     if (this.chainsawPulseTimer > 0) this.chainsawPulseTimer = Math.max(0, this.chainsawPulseTimer - dt);
@@ -1915,6 +1938,8 @@ export class SpatialAudio {
   }
 
   dispose(): void {
+    this.soundtrack?.dispose();
+    this.soundtrack = null;
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

@@ -200,8 +200,8 @@ export class SettingsUI {
 
         <div class="set-row">
           <div class="set-info">
-            <div class="set-label">เสียงหัวใจ, เพลงไล่ล่า &amp; Lullaby (Music &amp; Terror)</div>
-            <div class="set-desc">เสียงหัวใจ Terror Radius, เพลง Chase Music และเสียงฮัม Lullaby 45m ของ Woodsman</div>
+            <div class="set-label">ดนตรีประกอบ, เสียงหัวใจ &amp; เพลงไล่ล่า (Music &amp; Terror)</div>
+            <div class="set-desc">ดนตรีประกอบหลอนเศร้า (Lobby/ในหมอก), เสียงหัวใจ Terror Radius, เพลง Chase และเสียงฮัม Lullaby 45m ของ Woodsman</div>
           </div>
           <div class="set-control range-wrap">
             <input id="set-vol-music" type="range" min="0" max="100" step="1" value="${Math.round(s.musicVolume * 100)}" />
