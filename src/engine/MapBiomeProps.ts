@@ -338,6 +338,7 @@ export function createBiomeCrateProp(
 ): THREE.Group {
   const tex = TextureFactory.get();
   const group = new THREE.Group();
+  const isChestHighPeek = h <= 1.52;
 
   if (mapId === 'blackforge') {
     const steelMat = new THREE.MeshStandardMaterial({
@@ -359,38 +360,36 @@ export function createBiomeCrateProp(
       metalness: 0.25,
     });
 
-    if (index % 3 === 0) {
-      // Industrial Steel Ore Hopper with glowing charcoal coal pile on top
-      const hopper = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, h * 0.78, d * 0.96), steelMat);
-      hopper.position.y = h * 0.39;
+    if (isChestHighPeek) {
+      // Chest-high Industrial Steel Ore Hopper (clean smooth sides, peekable over the top!)
+      const hopper = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, h * 0.82, d * 0.96), steelMat);
+      hopper.position.y = h * 0.41;
       hopper.castShadow = true;
       hopper.receiveShadow = true;
       group.add(hopper);
 
-      const rim = new THREE.Mesh(new THREE.BoxGeometry(w * 1.02, 0.14, d * 1.02), frameMat);
-      rim.position.y = h * 0.78;
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 0.12, d * 0.98), frameMat);
+      rim.position.y = h * 0.84;
       group.add(rim);
 
       const coalMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.95 });
-      const coal = new THREE.Mesh(new THREE.DodecahedronGeometry(Math.min(w, d) * 0.42, 0), coalMat);
-      coal.scale.set(1.1, 0.55, 1.1);
-      coal.position.y = h * 0.85;
-      coal.castShadow = true;
+      const coal = new THREE.Mesh(new THREE.DodecahedronGeometry(Math.min(w, d) * 0.36, 0), coalMat);
+      coal.scale.set(1.1, 0.38, 1.1);
+      coal.position.y = h * 0.9;
       group.add(coal);
     } else {
-      // Riveted Corrugated Shipping Container / Industrial Crate with Yellow Hazard Band
+      // Full-height Overhead Shipping Container / Industrial Steel Blocker (breaks LOS for Double-Back!)
       const body = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, h * 0.96, d * 0.96), steelMat);
       body.position.y = h * 0.48;
       body.castShadow = true;
       body.receiveShadow = true;
       group.add(body);
 
-      // Corner steel posts & hazard stripe
-      const band = new THREE.Mesh(new THREE.BoxGeometry(w * 0.99, 0.16, d * 0.99), hazardMat);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 0.16, d * 0.98), hazardMat);
       band.position.y = 0.28;
       group.add(band);
 
-      const topFrame = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), frameMat);
+      const topFrame = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 0.12, d * 0.98), frameMat);
       topFrame.position.y = h - 0.06;
       group.add(topFrame);
     }
@@ -418,58 +417,53 @@ export function createBiomeCrateProp(
       metalness: 0.42,
     });
 
-    if (index % 2 === 0) {
-      // Tall Steel Hospital Medicine / Patient File Cabinet + Stacked Storage Boxes
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, h * 0.94, d * 0.92), cabinetMat);
-      cab.position.y = h * 0.47;
+    if (!isChestHighPeek) {
+      // Tall Overhead Steel Hospital Medicine / Patient File Cabinet (full LOS blocker for mindgames!)
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, h * 0.96, d * 0.92), cabinetMat);
+      cab.position.y = h * 0.48;
       cab.castShadow = true;
       cab.receiveShadow = true;
       group.add(cab);
 
-      // Recessed dark steel drawer seams & chrome handles
       const seamMat = new THREE.MeshStandardMaterial({ color: 0x1e2526, roughness: 0.8 });
       for (let r = 0; r < 3; r++) {
         const y = 0.42 + r * ((h * 0.85) / 3);
-        const seam = new THREE.Mesh(new THREE.BoxGeometry(w * 0.97, 0.04, d * 0.95), seamMat);
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.04, d * 0.94), seamMat);
         seam.position.y = y;
         group.add(seam);
-        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, d * 0.98), chromeMat);
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, d * 0.96), chromeMat);
         handle.position.y = y + 0.14;
         group.add(handle);
       }
 
-      // Red cross hospital emblem on front/back
-      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, d * 0.97), bloodSheetMat);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, d * 0.95), bloodSheetMat);
       crossV.position.set(0, h * 0.68, 0);
-      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.14, d * 0.97), bloodSheetMat);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.14, d * 0.95), bloodSheetMat);
       crossH.position.set(0, h * 0.68, 0);
       group.add(crossV, crossH);
     } else {
-      // Stacked Rusted Iron Asylum Hospital Bed / Surgical Gurney Barricade
+      // Chest-High Rusted Iron Asylum Hospital Bed / Gurney (peekable standing, crouch-hideable!)
       const frame = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, 0.12, d * 0.94), chromeMat);
       frame.position.y = 0.62;
       frame.castShadow = true;
       group.add(frame);
 
-      // 4 tubular iron bed legs
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.45, 6), chromeMat);
-          leg.position.set(sx * (w * 0.42), 0.725, sz * (d * 0.44));
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, h * 0.95, 6), chromeMat);
+          leg.position.set(sx * (w * 0.42), h * 0.475, sz * (d * 0.44));
           leg.castShadow = true;
           group.add(leg);
         }
       }
 
-      // Headboard & footboard bars
       for (const sz of [-1, 1]) {
         const topRail = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, w * 0.86, 6), chromeMat);
         topRail.rotation.z = Math.PI * 0.5;
-        topRail.position.set(0, 1.42, sz * (d * 0.44));
+        topRail.position.set(0, h * 0.93, sz * (d * 0.44));
         group.add(topRail);
       }
 
-      // Stained mattress + draped blood-darkened sheet + upturned second mattress on top for cover height
       const mattress = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.28, d * 0.88), mattressMat);
       mattress.position.y = 0.82;
       mattress.castShadow = true;
@@ -479,18 +473,11 @@ export function createBiomeCrateProp(
       const stain = new THREE.Mesh(new THREE.BoxGeometry(w * 0.55, 0.05, d * 0.6), bloodSheetMat);
       stain.position.set(0.06, 0.97, 0.05);
       group.add(stain);
-
-      // Tilted iron divider frame on top so survivor sight-line cover matches h (~1.9m)
-      const privacyScreen = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, h * 0.48, 0.14), cabinetMat);
-      privacyScreen.position.set(0, 1.38, 0);
-      privacyScreen.rotation.y = (index % 2 === 0 ? 1 : -1) * 0.2;
-      privacyScreen.castShadow = true;
-      group.add(privacyScreen);
     }
     return group;
   }
 
-  // MAP 3 — WHISPERING CATACOMBS: Carved Mossy Gothic Stone Sarcophagus / Crypt Monument
+  // MAP 3 — WHISPERING CATACOMBS: Chest-High Stone Sarcophagus vs Tall Mausoleum Monument
   const stoneMat = new THREE.MeshStandardMaterial({
     map: tex.catacombStoneSet.map,
     normalMap: tex.catacombStoneSet.normalMap,
@@ -509,56 +496,47 @@ export function createBiomeCrateProp(
     roughness: 0.3,
   });
 
-  // Stepped stone plinth base
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(w * 1.0, 0.28, d * 1.0), darkStoneMat);
-  plinth.position.y = 0.14;
+  // Flush stepped stone plinth base (strictly inside collider footprint for zero corner snag!)
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.24, d * 0.96), darkStoneMat);
+  plinth.position.y = 0.12;
   plinth.receiveShadow = true;
   plinth.castShadow = true;
   group.add(plinth);
 
-  if (index % 2 === 0) {
-    // Gothic Stone Sarcophagus + Carved Pedestal Cross
-    const tomb = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, h * 0.56, d * 0.88), stoneMat);
-    tomb.position.y = 0.28 + h * 0.28;
+  if (isChestHighPeek) {
+    // Chest-High Carved Stone Sarcophagus + Flickering Memorial Candle (peekable over top!)
+    const tomb = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, h * 0.66, d * 0.88), stoneMat);
+    tomb.position.y = 0.24 + h * 0.33;
     tomb.castShadow = true;
     tomb.receiveShadow = true;
     group.add(tomb);
 
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.22, d * 0.94), darkStoneMat);
-    lid.position.y = 0.28 + h * 0.58;
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.18, d * 0.92), darkStoneMat);
+    lid.position.y = 0.24 + h * 0.66 + 0.09;
     lid.castShadow = true;
     group.add(lid);
 
-    // Tall carved stone gravestone / cross rising from one end
-    const crossPost = new THREE.Mesh(new THREE.BoxGeometry(0.24, h * 0.52, 0.22), stoneMat);
-    crossPost.position.set(0, 0.28 + h * 0.78, -d * 0.22);
-    crossPost.castShadow = true;
-    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.2, 0.2), stoneMat);
-    crossBar.position.set(0, 0.28 + h * 0.88, -d * 0.22);
-    crossBar.castShadow = true;
-    group.add(crossPost, crossBar);
+    const candle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.045, 0.2, 6),
+      new THREE.MeshStandardMaterial({ color: 0xd8cdb8, roughness: 0.85 }),
+    );
+    candle.position.set(w * 0.2, 0.24 + h * 0.66 + 0.28, d * 0.2);
+    const flame = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), candleGlowMat);
+    flame.position.set(w * 0.2, 0.24 + h * 0.66 + 0.41, d * 0.2);
+    group.add(candle, flame);
   } else {
-    // Tall Weathered Crypt Mausoleum Block with Gothic Cornice & Flickering Candles
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, h * 0.82, d * 0.86), stoneMat);
-    shaft.position.y = 0.28 + h * 0.41;
+    // Tall Overhead Mossy Crypt Mausoleum Monument (full LOS blocker for Double-Back!)
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, h * 0.82, d * 0.88), stoneMat);
+    shaft.position.y = 0.24 + h * 0.41;
     shaft.castShadow = true;
     shaft.receiveShadow = true;
     group.add(shaft);
 
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(Math.min(w, d) * 0.62, 0.58, 4), darkStoneMat);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(Math.min(w, d) * 0.56, 0.52, 4), darkStoneMat);
     cap.rotation.y = Math.PI * 0.25;
-    cap.position.y = 0.28 + h * 0.82 + 0.29;
+    cap.position.y = 0.24 + h * 0.82 + 0.26;
     cap.castShadow = true;
     group.add(cap);
-  }
-
-  // Tiny warm memorial wax candle flame atop every other tomb
-  if (index % 2 === 0) {
-    const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.22, 6), new THREE.MeshStandardMaterial({ color: 0xd8cdb8, roughness: 0.85 }));
-    candle.position.set(w * 0.22, 0.28 + h * 0.69 + 0.11, d * 0.22);
-    const flame = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), candleGlowMat);
-    flame.position.set(w * 0.22, 0.28 + h * 0.69 + 0.25, d * 0.22);
-    group.add(candle, flame);
   }
 
   return group;

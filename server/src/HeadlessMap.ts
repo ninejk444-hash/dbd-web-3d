@@ -37,17 +37,19 @@ export function buildHeadlessMap(
   const collision = new CollisionWorld();
   const zones = layout.zones.map((z) => ({ ...z }));
 
-  // 1. Walls & Crates
+  // 1. Walls & Crates (respecting chest-high peek vs overhead LOS camera flags identically to MapBuilder!)
   for (const w of layout.walls) {
-    collision.addBox(w.cx, w.height * 0.5, w.cz, w.lenX, w.height, w.lenZ, 'wall', w.blocksCamera ?? true);
+    const camBlocks = w.blocksCamera ?? w.height >= 1.55;
+    collision.addBox(w.cx, w.height * 0.5, w.cz, w.lenX, w.height, w.lenZ, 'wall', camBlocks);
   }
   for (const c of layout.crates) {
-    collision.addBox(c.cx, c.h * 0.5, c.cz, c.w, c.h, c.d, 'prop', true);
+    const camBlocks = c.blocksCamera ?? c.h >= 1.55;
+    collision.addBox(c.cx, c.h * 0.5, c.cz, c.w, c.h, c.d, 'prop', camBlocks);
   }
 
-  // 2. Windows
+  // 2. Windows (flush 0.36m collider depth matches MapBuilder for zero wall-hugging lip snag!)
   const windows: WindowEntity[] = layout.windows.map((w) => {
-    collision.addRotatedBoxAsBounds(w.cx, 0.55, w.cz, w.width, 1.1, 0.42, w.rotY, 'window_base', false);
+    collision.addRotatedBoxAsBounds(w.cx, 0.55, w.cz, w.width, 1.1, 0.36, w.rotY, 'window_base', false);
     const vaultNormal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), w.rotY);
     return {
       id: w.id,

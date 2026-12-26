@@ -282,6 +282,18 @@ export class MapBuilder {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     root.add(mesh);
+
+    // Chest-high mindgame peek walls get a crisp flush coping ledge so players instantly read sightline height!
+    if (height <= 1.55) {
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(lenX + 0.04, 0.09, lenZ + 0.04),
+        this.concreteMat,
+      );
+      cap.position.set(cx, height + 0.045, cz);
+      cap.receiveShadow = true;
+      root.add(cap);
+    }
+
     this.collision.addBox(cx, height * 0.5, cz, lenX, height, lenZ, 'wall', blocksCamera);
     return mesh;
   }
@@ -295,11 +307,13 @@ export class MapBuilder {
     h = 1.8,
     d = 1.6,
     index = 0,
+    blocksCamera?: boolean,
   ): void {
     const prop = createBiomeCrateProp(mapId, w, h, d, index);
     prop.position.set(cx, 0, cz);
     root.add(prop);
-    this.collision.addBox(cx, h * 0.5, cz, w, h, d, 'prop', true);
+    const camBlocks = blocksCamera ?? h >= 1.55;
+    this.collision.addBox(cx, h * 0.5, cz, w, h, d, 'prop', camBlocks);
   }
 
   private buildGroundAndArchitectureVisuals(layout: MapLayoutBlueprint, root: THREE.Group): void {
@@ -374,21 +388,22 @@ export class MapBuilder {
 
   private buildWallsAndCratesFromLayout(layout: MapLayoutBlueprint, root: THREE.Group): void {
     for (const w of layout.walls) {
-      this.addWall(root, w.cx, w.cz, w.lenX, w.lenZ, w.height, this.materialFor(w.material), w.blocksCamera ?? true);
+      const camBlocks = w.blocksCamera ?? w.height >= 1.55;
+      this.addWall(root, w.cx, w.cz, w.lenX, w.lenZ, w.height, this.materialFor(w.material), camBlocks);
     }
     layout.crates.forEach((c, idx) => {
-      this.addCrateStack(root, layout.id, c.cx, c.cz, c.w, c.h, c.d, idx);
+      this.addCrateStack(root, layout.id, c.cx, c.cz, c.w, c.h, c.d, idx, c.blocksCamera);
     });
   }
 
   private buildInteractablesFromLayout(layout: MapLayoutBlueprint, root: THREE.Group): void {
-    // Windows
+    // Windows (recessed 0.36m collider depth sits cleanly flush inside 0.38-0.45m walls for snag-free wall-hugging!)
     for (const w of layout.windows) {
       const { group, auraMesh } = createWindowModel(w.width);
       group.position.set(w.cx, 0, w.cz);
       group.rotation.y = w.rotY;
       root.add(group);
-      this.collision.addRotatedBoxAsBounds(w.cx, 0.55, w.cz, w.width, 1.1, 0.42, w.rotY, 'window_base', false);
+      this.collision.addRotatedBoxAsBounds(w.cx, 0.55, w.cz, w.width, 1.1, 0.36, w.rotY, 'window_base', false);
 
       const normal = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), w.rotY);
       this.windows.push({

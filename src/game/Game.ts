@@ -540,7 +540,7 @@ export class Game {
     try {
       await this.loadingUI.runSequence(roleHeader, settings.playerRole, [
         {
-          label: `กำลังเตรียมแผนที่ ${mapMeta.nameTh} (${mapMeta.nameEn}) — 7 Generators • 9 Hooks • 11 Pallets...`,
+          label: `กำลังเตรียมแผนที่ ${mapMeta.nameTh} (${mapMeta.nameEn}) — 7 Generators • 9 Hooks • 13 Pallets...`,
           targetPct: 32,
           delayMs: 260,
           work: () => {

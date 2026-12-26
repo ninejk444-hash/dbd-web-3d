@@ -24,6 +24,7 @@ export interface CrateBlueprint {
   w: number;
   h: number;
   d: number;
+  blocksCamera?: boolean;
 }
 
 export interface WindowBlueprint {
@@ -206,12 +207,15 @@ function makePalletPairOption(
   const offset = 2.05;
   const dx = Math.cos(rotY) * offset;
   const dz = -Math.sin(rotY) * offset;
+  // Fair Looping Mindgame Design:
+  // One side is an overhead Line-of-Sight blocker (h=2.25m, hides Killer Red Stain for Double-Back!)
+  // The opposite side is chest-high cover (h=1.32m, blocksCamera=false so both sides can peek standing & mindgame!)
   return {
     label,
     pallet: { cx: x, cz: z, rotY },
     crates: [
-      { cx: x - dx, cz: z - dz, w: 1.9, h: 1.9, d: 2.2 },
-      { cx: x + dx, cz: z + dz, w: 1.9, h: 1.9, d: 2.2 },
+      { cx: x - dx, cz: z - dz, w: 1.88, h: 2.25, d: 2.08, blocksCamera: true },
+      { cx: x + dx, cz: z + dz, w: 1.88, h: 1.32, d: 2.08, blocksCamera: false },
     ],
   };
 }
@@ -292,33 +296,33 @@ export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
     { cx: -23, cz: -31.1, lenX: 0.38, lenZ: 3.8, height: 3.8, material: 'wood' },
     { cx: -23, cz: -24.9, lenX: 0.38, lenZ: 3.8, height: 3.8, material: 'wood' },
 
-    // NE Jungle Gym (L-T Wall, h = 3.5)
-    { cx: 21.4, cz: -31, lenX: 3.2, lenZ: 0.38, height: 3.5, material: 'brick' },
+    // NE Jungle Gym (L-T Wall: alternating overhead 3.5m Double-Back + chest-high 1.42m Peek wings, >= 10.5m window spacing!)
+    { cx: 21.4, cz: -31, lenX: 3.2, lenZ: 0.38, height: 1.42, material: 'brick', blocksCamera: false },
     { cx: 26.6, cz: -31, lenX: 4.0, lenZ: 0.38, height: 3.5, material: 'brick' },
     { cx: 19.8, cz: -28, lenX: 0.38, lenZ: 6.0, height: 3.5, material: 'brick' },
-    { cx: 31, cz: -28.6, lenX: 0.38, lenZ: 3.4, height: 3.5, material: 'brick' },
-    { cx: 31, cz: -22.8, lenX: 0.38, lenZ: 5.0, height: 3.5, material: 'brick' },
-    { cx: 33.5, cz: -24, lenX: 5.0, lenZ: 0.38, height: 3.5, material: 'brick' },
+    { cx: 31, cz: -27.15, lenX: 0.38, lenZ: 6.3, height: 3.5, material: 'brick' },
+    { cx: 31, cz: -21.35, lenX: 0.38, lenZ: 2.1, height: 3.5, material: 'brick' },
+    { cx: 33.5, cz: -25.8, lenX: 5.0, lenZ: 0.38, height: 1.42, material: 'brick', blocksCamera: false },
 
-    // SW Jungle Gym South/West walls (North wall flips dynamically in windowSwapGroups!)
+    // SW Jungle Gym South/West walls (alternating tall/chest-high mindgame sightlines!)
     { cx: -30.8, cz: 29, lenX: 5.0, lenZ: 0.38, height: 3.5, material: 'metal' },
-    { cx: -23.4, cz: 29, lenX: 5.0, lenZ: 0.38, height: 3.5, material: 'metal' },
+    { cx: -23.4, cz: 29, lenX: 5.0, lenZ: 0.38, height: 1.42, material: 'metal', blocksCamera: false },
     { cx: -33.3, cz: 24.5, lenX: 0.38, lenZ: 9.0, height: 3.5, material: 'metal' },
 
-    // SE Storage Loop (h = 3.5)
+    // SE Storage Loop (diagonal tall/chest-high mindgame loop!)
     { cx: 21, cz: 21.4, lenX: 0.38, lenZ: 5.2, height: 3.5, material: 'metal' },
-    { cx: 21, cz: 28.2, lenX: 0.38, lenZ: 5.2, height: 3.5, material: 'metal' },
-    { cx: 31, cz: 21.3, lenX: 0.38, lenZ: 5.0, height: 3.5, material: 'metal' },
+    { cx: 21, cz: 28.2, lenX: 0.38, lenZ: 5.2, height: 1.42, material: 'metal', blocksCamera: false },
+    { cx: 31, cz: 21.3, lenX: 0.38, lenZ: 5.0, height: 1.42, material: 'metal', blocksCamera: false },
     { cx: 31, cz: 28.3, lenX: 0.38, lenZ: 5.0, height: 3.5, material: 'metal' },
   ],
   crates: [
-    { cx: 15.2, cz: -23, w: 1.8, h: 2.1, d: 1.8 },
-    { cx: 19.4, cz: -23, w: 1.8, h: 2.1, d: 1.8 },
+    { cx: 15.2, cz: -23, w: 1.8, h: 2.25, d: 1.8, blocksCamera: true },
+    { cx: 19.4, cz: -23, w: 1.8, h: 1.32, d: 1.8, blocksCamera: false },
   ],
   windows: [
     { id: 'window_1', index: 1, cx: -29.2, cz: -23, rotY: 0, width: 1.6 },
     { id: 'window_2', index: 2, cx: 23.8, cz: -31, rotY: 0, width: 1.6 },
-    { id: 'window_3', index: 3, cx: 31, cz: -26.1, rotY: Math.PI / 2, width: 1.6 },
+    { id: 'window_3', index: 3, cx: 31, cz: -23.2, rotY: Math.PI / 2, width: 1.6 },
     { id: 'window_4', index: 4, cx: 21, cz: 24.8, rotY: Math.PI / 2, width: 1.6 },
   ],
   pallets: [
@@ -499,47 +503,63 @@ export const MACMILLAN_LAYOUT: MapLayoutBlueprint = {
         ],
       },
     ],
+    minPalletPairDistance: 12.0,
+    minWindowPairDistance: 10.5,
     palletChoiceGroups: [
       {
         id: 'bf_west_n',
         options: [
-          makePalletPairOption('North-South', -22, -8, 0),
-          makePalletPairOption('East-West', -24, -4, Math.PI / 2),
+          makePalletPairOption('North-South', -22, -10, 0),
+          makePalletPairOption('East-West', -25, -8, Math.PI / 2),
         ],
       },
       {
         id: 'bf_west_s',
         options: [
-          makePalletPairOption('North-South', -23, 9, 0),
-          makePalletPairOption('East-West', -20, 6, Math.PI / 2),
+          makePalletPairOption('North-South', -23, 10, 0),
+          makePalletPairOption('East-West', -20, 8, Math.PI / 2),
         ],
       },
       {
         id: 'bf_east_n',
         options: [
-          makePalletPairOption('North-South', 22, -8, 0),
-          makePalletPairOption('East-West', 24, -4, Math.PI / 2),
+          makePalletPairOption('North-South', 22, -10, 0),
+          makePalletPairOption('East-West', 25, -8, Math.PI / 2),
         ],
       },
       {
         id: 'bf_east_s',
         options: [
-          makePalletPairOption('North-South', 23, 9, 0),
-          makePalletPairOption('East-West', 20, 6, Math.PI / 2),
+          makePalletPairOption('North-South', 23, 10, 0),
+          makePalletPairOption('East-West', 20, 8, Math.PI / 2),
         ],
       },
       {
         id: 'bf_north_yard',
         options: [
-          makePalletPairOption('West Lane', -2, -23, 0),
-          makePalletPairOption('East Lane', 4, -22, Math.PI / 2),
+          makePalletPairOption('East Lane', 4, -25, 0),
+          makePalletPairOption('Cross Lane', 7, -23, Math.PI / 2),
         ],
       },
       {
         id: 'bf_south_yard',
         options: [
-          makePalletPairOption('East Lane', 3, 23, 0),
-          makePalletPairOption('West Lane', -4, 22, Math.PI / 2),
+          makePalletPairOption('West Lane', -5, 24, 0),
+          makePalletPairOption('Cross Lane', -8, 22, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'bf_nw_mid',
+        options: [
+          makePalletPairOption('Shack Approach', -11, -18, 0),
+          makePalletPairOption('Timber Turn', -14, -20, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'bf_se_mid',
+        options: [
+          makePalletPairOption('Storage Approach', 12, 18, 0),
+          makePalletPairOption('Coal Turn', 15, 21, Math.PI / 2),
         ],
       },
     ],
@@ -631,33 +651,33 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
     { cx: -23, cz: 24.9, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'plaster' },
     { cx: -23, cz: 31.1, lenX: 0.4, lenZ: 3.8, height: 3.8, material: 'plaster' },
 
-    // NE Isolation Courtyard (12m x 12m walled garden, 2 windows + pallet opening)
-    { cx: 24.1, cz: -33, lenX: 6.2, lenZ: 0.4, height: 3.6, material: 'plaster' },
-    { cx: 31.0, cz: -33, lenX: 4.2, lenZ: 0.4, height: 3.6, material: 'plaster' },
+    // NE Isolation Courtyard (alternating tall 3.6m walls & chest-high 1.42m courtyard peek walls, >= 11m window spacing!)
+    { cx: 22.35, cz: -33, lenX: 2.7, lenZ: 0.4, height: 3.6, material: 'plaster' },
+    { cx: 29.15, cz: -33, lenX: 7.7, lenZ: 0.4, height: 1.42, material: 'plaster', blocksCamera: false },
     { cx: 21, cz: -29.8, lenX: 0.4, lenZ: 6.4, height: 3.6, material: 'plaster' },
     { cx: 33, cz: -29.8, lenX: 0.4, lenZ: 6.4, height: 3.6, material: 'plaster' },
     { cx: 33, cz: -22.8, lenX: 0.4, lenZ: 4.4, height: 3.6, material: 'plaster' },
-    { cx: 28.5, cz: -21, lenX: 9.0, lenZ: 0.4, height: 3.6, material: 'plaster' },
+    { cx: 28.5, cz: -21, lenX: 9.0, lenZ: 0.4, height: 1.42, material: 'plaster', blocksCamera: false },
 
-    // NW Patient Annex Loop (North wall flips dynamically in windowSwapGroups!)
+    // NW Patient Annex Loop (tall West/SW wall + chest-high SE peek wall!)
     { cx: -33, cz: -25.5, lenX: 0.4, lenZ: 9.0, height: 3.5, material: 'metal' },
     { cx: -30.5, cz: -21, lenX: 5.0, lenZ: 0.4, height: 3.5, material: 'metal' },
-    { cx: -23.5, cz: -21, lenX: 5.0, lenZ: 0.4, height: 3.5, material: 'metal' },
+    { cx: -23.5, cz: -21, lenX: 5.0, lenZ: 0.4, height: 1.42, material: 'metal', blocksCamera: false },
 
-    // SE Guardhouse Loop
+    // SE Guardhouse Loop (diagonal tall/chest-high mindgame walls!)
     { cx: 22, cz: 21.5, lenX: 0.4, lenZ: 5.0, height: 3.5, material: 'wood' },
-    { cx: 22, cz: 28.5, lenX: 0.4, lenZ: 5.0, height: 3.5, material: 'wood' },
-    { cx: 32, cz: 21.5, lenX: 0.4, lenZ: 5.0, height: 3.5, material: 'wood' },
+    { cx: 22, cz: 28.5, lenX: 0.4, lenZ: 5.0, height: 1.42, material: 'wood', blocksCamera: false },
+    { cx: 32, cz: 21.5, lenX: 0.4, lenZ: 5.0, height: 1.42, material: 'wood', blocksCamera: false },
     { cx: 32, cz: 28.5, lenX: 0.4, lenZ: 5.0, height: 3.5, material: 'wood' },
   ],
   crates: [
-    // NE Courtyard pallet flank
-    { cx: 19.8, cz: -21, w: 1.8, h: 2.0, d: 1.8 },
-    { cx: 24.0, cz: -21, w: 1.8, h: 2.0, d: 1.8 },
+    // NE Courtyard pallet flank (asymmetrical tall cabinet + chest-high hospital bed!)
+    { cx: 19.8, cz: -21, w: 1.8, h: 2.25, d: 1.8, blocksCamera: true },
+    { cx: 24.0, cz: -21, w: 1.8, h: 1.32, d: 1.8, blocksCamera: false },
   ],
   windows: [
     { id: 'window_1', index: 1, cx: -29.2, cz: 23, rotY: 0, width: 1.6 },
-    { id: 'window_2', index: 2, cx: 28.05, cz: -33, rotY: 0, width: 1.6 },
+    { id: 'window_2', index: 2, cx: 24.5, cz: -33, rotY: 0, width: 1.6 },
     { id: 'window_3', index: 3, cx: 33, cz: -25.8, rotY: Math.PI / 2, width: 1.6 },
     { id: 'window_4', index: 4, cx: 22, cz: 25.0, rotY: Math.PI / 2, width: 1.6 },
   ],
@@ -842,33 +862,35 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
         ],
       },
     ],
+    minPalletPairDistance: 12.0,
+    minWindowPairDistance: 10.5,
     palletChoiceGroups: [
       {
         id: 'asylum_nw_lawn',
         options: [
-          makePalletPairOption('East-West', -12, -26, Math.PI / 2),
-          makePalletPairOption('North-South', -14, -22, 0),
+          makePalletPairOption('East-West', -9, -28, Math.PI / 2),
+          makePalletPairOption('North-South', -10, -23, 0),
         ],
       },
       {
         id: 'asylum_ne_lawn',
         options: [
-          makePalletPairOption('East-West', 12, -26, Math.PI / 2),
-          makePalletPairOption('North-South', 14, -22, 0),
+          makePalletPairOption('East-West', 9, -28, Math.PI / 2),
+          makePalletPairOption('North-South', 10, -23, 0),
         ],
       },
       {
         id: 'asylum_sw_lawn',
         options: [
-          makePalletPairOption('East-West', -12, 26, Math.PI / 2),
-          makePalletPairOption('North-South', -14, 22, 0),
+          makePalletPairOption('East-West', -9, 28, Math.PI / 2),
+          makePalletPairOption('North-South', -10, 23, 0),
         ],
       },
       {
         id: 'asylum_se_lawn',
         options: [
-          makePalletPairOption('East-West', 12, 26, Math.PI / 2),
-          makePalletPairOption('North-South', 14, 22, 0),
+          makePalletPairOption('East-West', 9, 28, Math.PI / 2),
+          makePalletPairOption('North-South', 10, 23, 0),
         ],
       },
       {
@@ -883,6 +905,20 @@ export const BLOOD_ASYLUM_LAYOUT: MapLayoutBlueprint = {
         options: [
           makePalletPairOption('Center Lane', 24, 0, Math.PI / 2),
           makePalletPairOption('South Offset', 21, 4.5, 0),
+        ],
+      },
+      {
+        id: 'asylum_west_far',
+        options: [
+          makePalletPairOption('West Gate North', -36, -6, 0),
+          makePalletPairOption('West Gate South', -35, 6, 0),
+        ],
+      },
+      {
+        id: 'asylum_east_far',
+        options: [
+          makePalletPairOption('East Gate South', 36, 6, 0),
+          makePalletPairOption('East Gate North', 35, -6, 0),
         ],
       },
     ],
@@ -976,33 +1012,33 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
     { cx: 33, cz: 24.9, lenX: 0.38, lenZ: 3.8, height: 3.8, material: 'wood' },
     { cx: 33, cz: 31.1, lenX: 0.38, lenZ: 3.8, height: 3.8, material: 'wood' },
 
-    // NW Mausoleum Ruins (L-T stone loop)
-    { cx: -31.2, cz: -31, lenX: 3.6, lenZ: 0.4, height: 3.6, material: 'stone' },
-    { cx: -25.4, cz: -31, lenX: 4.8, lenZ: 0.4, height: 3.6, material: 'stone' },
+    // NW Mausoleum Ruins (alternating tall 3.6m stone walls & chest-high 1.42m ruined stone peek walls, >= 10.6m window spacing!)
+    { cx: -31.5, cz: -31, lenX: 3.0, lenZ: 0.4, height: 1.42, material: 'stone', blocksCamera: false },
+    { cx: -25.2, cz: -31, lenX: 6.4, lenZ: 0.4, height: 3.6, material: 'stone' },
     { cx: -33, cz: -28.0, lenX: 0.4, lenZ: 6.0, height: 3.6, material: 'stone' },
-    { cx: -22, cz: -28.6, lenX: 0.4, lenZ: 3.6, height: 3.6, material: 'stone' },
-    { cx: -22, cz: -22.8, lenX: 0.4, lenZ: 4.8, height: 3.6, material: 'stone' },
+    { cx: -22, cz: -27.2, lenX: 0.4, lenZ: 6.4, height: 3.6, material: 'stone' },
+    { cx: -22, cz: -21.4, lenX: 0.4, lenZ: 2.0, height: 1.42, material: 'stone', blocksCamera: false },
 
-    // NE Catacombs Loop
-    { cx: 21, cz: -29, lenX: 0.4, lenZ: 6.0, height: 3.5, material: 'stone' },
+    // NE Catacombs Loop (diagonal tall/chest-high gothic crypt mindgame walls!)
+    { cx: 21, cz: -29, lenX: 0.4, lenZ: 6.0, height: 1.42, material: 'stone', blocksCamera: false },
     { cx: 24.2, cz: -32, lenX: 6.4, lenZ: 0.4, height: 3.5, material: 'stone' },
     { cx: 31, cz: -29.2, lenX: 0.4, lenZ: 5.6, height: 3.5, material: 'stone' },
-    { cx: 31, cz: -22.2, lenX: 0.4, lenZ: 5.2, height: 3.5, material: 'stone' },
+    { cx: 31, cz: -22.2, lenX: 0.4, lenZ: 5.2, height: 1.42, material: 'stone', blocksCamera: false },
 
-    // SW Whispering Woods Fence Loop (North wall flips dynamically in windowSwapGroups!)
+    // SW Whispering Woods Fence Loop (tall West/SW timber + chest-high SE peek fence!)
     { cx: -33.5, cz: 25.5, lenX: 0.38, lenZ: 9.0, height: 3.4, material: 'wood' },
     { cx: -31.0, cz: 30, lenX: 5.0, lenZ: 0.38, height: 3.4, material: 'wood' },
-    { cx: -23.5, cz: 30, lenX: 5.2, lenZ: 0.38, height: 3.4, material: 'wood' },
+    { cx: -23.5, cz: 30, lenX: 5.2, lenZ: 0.38, height: 1.42, material: 'wood', blocksCamera: false },
   ],
   crates: [
-    // NE Catacomb pallet flank
-    { cx: 23.0, cz: -22, w: 1.8, h: 2.0, d: 1.8 },
-    { cx: 27.2, cz: -22, w: 1.8, h: 2.0, d: 1.8 },
+    // NE Catacomb pallet flank (tall mausoleum + chest-high carved stone sarcophagus!)
+    { cx: 23.0, cz: -22, w: 1.8, h: 2.25, d: 1.8, blocksCamera: true },
+    { cx: 27.2, cz: -22, w: 1.8, h: 1.32, d: 1.8, blocksCamera: false },
   ],
   windows: [
     { id: 'window_1', index: 1, cx: 26.8, cz: 23, rotY: 0, width: 1.6 },
-    { id: 'window_2', index: 2, cx: -28.6, cz: -31, rotY: 0, width: 1.6 },
-    { id: 'window_3', index: 3, cx: -22, cz: -26.0, rotY: Math.PI / 2, width: 1.6 },
+    { id: 'window_2', index: 2, cx: -29.2, cz: -31, rotY: 0, width: 1.6 },
+    { id: 'window_3', index: 3, cx: -22, cz: -23.2, rotY: Math.PI / 2, width: 1.6 },
     { id: 'window_4', index: 4, cx: 31, cz: -25.6, rotY: Math.PI / 2, width: 1.6 },
   ],
   pallets: [
@@ -1183,6 +1219,8 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
         ],
       },
     ],
+    minPalletPairDistance: 12.0,
+    minWindowPairDistance: 10.5,
     palletChoiceGroups: [
       {
         id: 'cat_ritual_center',
@@ -1224,6 +1262,20 @@ export const GRAVEYARD_WOODS_LAYOUT: MapLayoutBlueprint = {
         options: [
           makePalletPairOption('North-South', -30, 0, 0),
           makePalletPairOption('East-West', -30, -3.5, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'cat_south_center',
+        options: [
+          makePalletPairOption('South Graveyard', 1, 34, 0),
+          makePalletPairOption('South Approach', 4, 30, Math.PI / 2),
+        ],
+      },
+      {
+        id: 'cat_east_yard',
+        options: [
+          makePalletPairOption('East South', 34, 14, 0),
+          makePalletPairOption('East North', 35, -7, Math.PI / 2),
         ],
       },
     ],

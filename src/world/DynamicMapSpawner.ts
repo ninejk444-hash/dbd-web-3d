@@ -64,12 +64,25 @@ export interface DynamicSpawnsBlueprint {
   windowSwapGroups: WindowSwapGroupBlueprint[];
   /** Loop blocks containing 2 candidate Pallet spots where 1 spawns per match */
   palletChoiceGroups: PalletChoiceGroupBlueprint[];
+  /** Minimum pairwise distance (meters) between any two Pallets (prevents double-pallet cheese) */
+  minPalletPairDistance?: number;
+  /** Minimum pairwise distance (meters) between any two Window Vaults (prevents Infinite Loops) */
+  minWindowPairDistance?: number;
 }
 
 export interface ThreeGenMetrics {
   minPairDistance: number;
   minTrianglePerimeter: number;
   minTriangleMaxEdge: number;
+}
+
+export interface FairLoopMetrics {
+  palletCount: number;
+  windowCount: number;
+  minPalletPairDistance: number;
+  minWindowPairDistance: number;
+  chestHighBlockerCount: number;
+  overheadBlockerCount: number;
 }
 
 /**
@@ -132,6 +145,151 @@ export function evaluateThreeGenSpread(
     minTrianglePerimeter: Number.isFinite(minTrianglePerimeter) ? minTrianglePerimeter : 0,
     minTriangleMaxEdge: Number.isFinite(minTriangleMaxEdge) ? minTriangleMaxEdge : 0,
   };
+}
+
+function minPairDistOf(points: ReadonlyArray<{ cx: number; cz: number }>): number {
+  let best = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      const d = dist2D(points[i].cx, points[i].cz, points[j].cx, points[j].cz);
+      if (d < best) best = d;
+    }
+  }
+  return Number.isFinite(best) ? best : 0;
+}
+
+/**
+ * Evaluates Fair Looping balance metrics: Pallet budget, minimum pallet-to-pallet spacing,
+ * minimum window-to-window anti-infinite spacing, and chest-high vs overhead LOS blocker variety.
+ */
+export function evaluateFairLoopMetrics(layout: MapLayoutBlueprint): FairLoopMetrics {
+  let chestHighBlockerCount = 0;
+  let overheadBlockerCount = 0;
+  for (const w of layout.walls) {
+    if (w.height >= 1.15 && w.height <= 1.52) chestHighBlockerCount++;
+    else if (w.height >= 2.2) overheadBlockerCount++;
+  }
+  for (const c of layout.crates) {
+    if (c.h >= 1.1 && c.h <= 1.52) chestHighBlockerCount++;
+    else if (c.h >= 1.8) overheadBlockerCount++;
+  }
+  return {
+    palletCount: layout.pallets.length,
+    windowCount: layout.windows.length,
+    minPalletPairDistance: minPairDistOf(layout.pallets),
+    minWindowPairDistance: minPairDistOf(layout.windows),
+    chestHighBlockerCount,
+    overheadBlockerCount,
+  };
+}
+
+/**
+ * Anti-Infinite Window Swap Selector:
+ * Evaluates all 2^k flip combinations and picks randomly among combinations that satisfy
+ * `minWindowDist` (preventing tight back-to-back window infinite loops!).
+ */
+function selectFairWindowSwaps(
+  fixedWindows: ReadonlyArray<{ cx: number; cz: number }>,
+  groups: ReadonlyArray<WindowSwapGroupBlueprint>,
+  minWindowDist: number,
+  rng: () => number,
+): WindowSwapVariant[] {
+  if (groups.length === 0) return [];
+  const totalCombos = 1 << groups.length;
+  const validCombos: Array<{ variants: WindowSwapVariant[]; minD: number }> = [];
+  let bestFallback: { variants: WindowSwapVariant[]; minD: number } | null = null;
+
+  for (let mask = 0; mask < totalCombos; mask++) {
+    const variants: WindowSwapVariant[] = [];
+    const pts: Array<{ cx: number; cz: number }> = [...fixedWindows];
+    for (let i = 0; i < groups.length; i++) {
+      const v = groups[i].variants[(mask >> i) & 1];
+      variants.push(v);
+      pts.push(v.window);
+    }
+    const minD = minPairDistOf(pts);
+    if (minD >= minWindowDist) {
+      validCombos.push({ variants, minD });
+    }
+    if (!bestFallback || minD > bestFallback.minD) {
+      bestFallback = { variants, minD };
+    }
+  }
+
+  if (validCombos.length > 0) {
+    return validCombos[Math.floor(rng() * validCombos.length)].variants;
+  }
+  if (!bestFallback) return groups.map((g) => g.variants[0]);
+  // If fixed windows capped the maximum possible spacing, randomly choose among all tied best combos!
+  const tiedBest: WindowSwapVariant[][] = [];
+  for (let mask = 0; mask < totalCombos; mask++) {
+    const variants: WindowSwapVariant[] = [];
+    const pts: Array<{ cx: number; cz: number }> = [...fixedWindows];
+    for (let i = 0; i < groups.length; i++) {
+      const v = groups[i].variants[(mask >> i) & 1];
+      variants.push(v);
+      pts.push(v.window);
+    }
+    if (minPairDistOf(pts) >= bestFallback.minD - 0.05) {
+      tiedBest.push(variants);
+    }
+  }
+  return tiedBest[Math.floor(rng() * tiedBest.length)] ?? bestFallback.variants;
+}
+
+/**
+ * Fair Pallet Loop Selector:
+ * Picks 1 candidate Pallet option per loop block while enforcing `minPalletDist` across
+ * ALL pallets (fixed + dynamic) so no two pallets ever chain tightly together!
+ */
+function selectFairPallets(
+  fixedPallets: ReadonlyArray<{ cx: number; cz: number }>,
+  groups: ReadonlyArray<PalletChoiceGroupBlueprint>,
+  minPalletDist: number,
+  rng: () => number,
+): PalletChoiceOption[] {
+  if (groups.length === 0) return [];
+  const totalCombos = 1 << groups.length;
+  const validCombos: Array<{ options: PalletChoiceOption[]; minD: number }> = [];
+  let bestFallback: { options: PalletChoiceOption[]; minD: number } | null = null;
+
+  // Exhaustive check when <= 10 groups (2^8 = 256 combos -> runs in < 0.2ms!)
+  const maxMasks = Math.min(totalCombos, 1024);
+  for (let mask = 0; mask < maxMasks; mask++) {
+    const options: PalletChoiceOption[] = [];
+    const pts: Array<{ cx: number; cz: number }> = [...fixedPallets];
+    for (let i = 0; i < groups.length; i++) {
+      const opt = groups[i].options[(mask >> i) & 1];
+      options.push(opt);
+      pts.push(opt.pallet);
+    }
+    const minD = minPairDistOf(pts);
+    if (minD >= minPalletDist) {
+      validCombos.push({ options, minD });
+    }
+    if (!bestFallback || minD > bestFallback.minD) {
+      bestFallback = { options, minD };
+    }
+  }
+
+  if (validCombos.length > 0) {
+    return validCombos[Math.floor(rng() * validCombos.length)].options;
+  }
+  if (!bestFallback) return groups.map((g) => g.options[0]);
+  const tiedBest: PalletChoiceOption[][] = [];
+  for (let mask = 0; mask < maxMasks; mask++) {
+    const options: PalletChoiceOption[] = [];
+    const pts: Array<{ cx: number; cz: number }> = [...fixedPallets];
+    for (let i = 0; i < groups.length; i++) {
+      const opt = groups[i].options[(mask >> i) & 1];
+      options.push(opt);
+      pts.push(opt.pallet);
+    }
+    if (minPairDistOf(pts) >= bestFallback.minD - 0.05) {
+      tiedBest.push(options);
+    }
+  }
+  return tiedBest[Math.floor(rng() * tiedBest.length)] ?? bestFallback.options;
 }
 
 function shuffleInPlace<T>(arr: T[], rng: () => number): T[] {
@@ -325,12 +483,12 @@ export function resolveDynamicMapLayout(
     z: h.z,
   }));
 
-  // 4. RNG Window Flip Groups (Left <-> Right wall segments + window)
+  // 4. RNG Window Flip Groups with Anti-Infinite Minimum Window Spacing Check!
   const walls: WallBlueprint[] = [...base.walls];
+  const minWindowDist = dyn.minWindowPairDistance ?? 10.0;
+  const chosenWindowVariants = selectFairWindowSwaps(base.windows, dyn.windowSwapGroups, minWindowDist, rng);
   const dynamicWindows: Array<{ cx: number; cz: number; rotY: number; width: number }> = [];
-  for (const group of dyn.windowSwapGroups) {
-    const variantIdx = rng() < 0.5 ? 0 : 1;
-    const chosen = group.variants[variantIdx];
+  for (const chosen of chosenWindowVariants) {
     walls.push(...chosen.walls);
     dynamicWindows.push(chosen.window);
   }
@@ -347,12 +505,12 @@ export function resolveDynamicMapLayout(
     width: w.width,
   }));
 
-  // 5. RNG Loop Pallet Sub-Spawns (2 candidate pallet spots per block -> 1 active!)
+  // 5. RNG Loop Pallet Sub-Spawns with Fair Minimum Pallet-to-Pallet Spacing Check!
   const crates: CrateBlueprint[] = [...base.crates];
+  const minPalletDist = dyn.minPalletPairDistance ?? 11.5;
+  const chosenPalletOptions = selectFairPallets(base.pallets, dyn.palletChoiceGroups, minPalletDist, rng);
   const dynamicPallets: Array<{ cx: number; cz: number; rotY: number }> = [];
-  for (const group of dyn.palletChoiceGroups) {
-    const optIdx = rng() < 0.5 ? 0 : 1;
-    const chosen = group.options[optIdx];
+  for (const chosen of chosenPalletOptions) {
     dynamicPallets.push(chosen.pallet);
     crates.push(...chosen.crates);
   }

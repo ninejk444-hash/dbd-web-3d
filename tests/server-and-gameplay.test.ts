@@ -5,8 +5,10 @@ import { NavigationGrid } from '../src/ai/NavigationGrid';
 import { DEFAULT_LOADOUT } from '../src/perks/PerksData';
 import type { ServerToClientMessage } from '../src/net/NetProtocol';
 import { generateBloodwebGraph, OUTFIT_BY_ID, ProgressionManager } from '../src/progression/ProgressionManager';
+import * as THREE from 'three';
 import { buildHeadlessMacMillanMap, buildHeadlessMap } from '../server/src/HeadlessMap';
-import { evaluateThreeGenSpread } from '../src/world/DynamicMapSpawner';
+import { CollisionWorld } from '../src/world/CollisionWorld';
+import { evaluateFairLoopMetrics, evaluateThreeGenSpread } from '../src/world/DynamicMapSpawner';
 import { getDynamicMapLayout, MAPS_LIST } from '../src/world/MapLayoutData';
 import { type ConnectedClient, RoomManager } from '../server/src/RoomManager';
 import { ServerTrialSimulation, type SimParticipantSpec } from '../server/src/ServerTrialSimulation';
@@ -546,7 +548,7 @@ test('Multi-Map Integrity: all 3 maps have reachable generators/gates, clear spa
     assert.equal(built.map.id, layout.id);
     assert.equal(built.map.generators.length, 7, `${layout.id} must have 7 generators`);
     assert.equal(built.map.hooks.length, 9, `${layout.id} must have 9 hooks`);
-    assert.equal(built.map.pallets.length, 11, `${layout.id} must have 11 pallets`);
+    assert.equal(built.map.pallets.length, 13, `${layout.id} must have 13 fair-budget pallets (12-16 range)`);
     assert.equal(built.map.windows.length, 7, `${layout.id} must have 7 windows`);
     assert.equal(built.map.exitGates.length, 2, `${layout.id} must have 2 exit gates`);
 
@@ -626,7 +628,7 @@ test('Dynamic Spawning System: 14 gen nodes -> 7 anti-3-gen, RNG window flips, p
     );
     assert.ok(baseLayout.dynamicSpawns!.chestNodes.length >= 6, `${baseLayout.id} must have >= 6 chest nodes`);
     assert.ok(baseLayout.dynamicSpawns!.windowSwapGroups.length >= 3, `${baseLayout.id} must have >= 3 window flip groups`);
-    assert.ok(baseLayout.dynamicSpawns!.palletChoiceGroups.length >= 6, `${baseLayout.id} must have >= 6 RNG pallet blocks`);
+    assert.ok(baseLayout.dynamicSpawns!.palletChoiceGroups.length >= 8, `${baseLayout.id} must have >= 8 RNG pallet blocks`);
 
     const genSignatures = new Set<string>();
     const windowSignatures = new Set<string>();
@@ -643,8 +645,27 @@ test('Dynamic Spawning System: 14 gen nodes -> 7 anti-3-gen, RNG window flips, p
 
       assert.equal(resolvedA.generators.length, 7);
       assert.equal(resolvedA.chests.length, 3);
-      assert.equal(resolvedA.pallets.length, 11);
+      assert.equal(resolvedA.pallets.length, 13);
       assert.equal(resolvedA.windows.length, 7);
+
+      // Fair Looping Design Verification (Pallet Budget 12-16, No Double-Pallet Cheese, Anti-Infinite Windows, Mixed Height LOS!)
+      const loopMetrics = evaluateFairLoopMetrics(resolvedA);
+      assert.ok(
+        loopMetrics.palletCount >= 12 && loopMetrics.palletCount <= 16,
+        `${baseLayout.id} pallet count ${loopMetrics.palletCount} outside 12-16 budget`,
+      );
+      assert.ok(
+        loopMetrics.minPalletPairDistance >= 11.5,
+        `${baseLayout.id} seed=${seed} pallets spawned too close: ${loopMetrics.minPalletPairDistance.toFixed(2)}m`,
+      );
+      assert.ok(
+        loopMetrics.minWindowPairDistance >= 10.0,
+        `${baseLayout.id} seed=${seed} windows spawned too close (infinite risk): ${loopMetrics.minWindowPairDistance.toFixed(2)}m`,
+      );
+      assert.ok(
+        loopMetrics.chestHighBlockerCount >= 10 && loopMetrics.overheadBlockerCount >= 10,
+        `${baseLayout.id} must mix chest-high peek cover (${loopMetrics.chestHighBlockerCount}) and tall LOS blockers (${loopMetrics.overheadBlockerCount})`,
+      );
 
       const metrics = evaluateThreeGenSpread(resolvedA.generators);
       assert.ok(
@@ -685,4 +706,33 @@ test('Dynamic Spawning System: 14 gen nodes -> 7 anti-3-gen, RNG window flips, p
       }
     }
   }
+});
+
+test('Fair Looping Collision: chest-high peek LOS vs overhead wall block & smooth beveled corner sliding', () => {
+  const cw = new CollisionWorld();
+  // Chest-high peek wall (1.42m, blocksCamera=false) vs Tall Double-Back wall (3.5m, blocksCamera=true)
+  cw.addBox(0, 0.71, 0, 4.0, 1.42, 0.4, 'wall', false);
+  cw.addBox(10, 1.75, 0, 4.0, 3.5, 0.4, 'wall', true);
+
+  // Vision LOS MUST pass over chest-high wall (so both sides can peek standing) and be BLOCKED by tall wall!
+  assert.equal(cw.hasVisionLineOfSight(0, -3, 0, 3), true, 'Chest-high loop wall must allow standing peek LOS');
+  assert.equal(cw.hasVisionLineOfSight(10, -3, 10, 3), false, 'Tall loop wall must block LOS for Double-Back mindgames');
+
+  // Movement MUST still be blocked by chest-high wall!
+  const posWalk = new THREE.Vector3(0, 0, 0.35);
+  cw.resolveMovement(posWalk, 0.38, 1.72);
+  assert.ok(posWalk.z >= 0.57, 'Chest-high wall must still solidly block walking');
+
+  // Rounded corner beveling: hugging around box corner slides smoothly without getting pushed past flat face!
+  const cornerCrate = new CollisionWorld();
+  cornerCrate.addBox(0, 1.0, 0, 2.0, 2.0, 2.0, 'prop', true);
+  // Flat face check (exact 0mm alignment: minX = -1, radius = 0.38 -> x = -1.38)
+  const flatPos = new THREE.Vector3(-1.2, 0, 0);
+  cornerCrate.resolveMovement(flatPos, 0.38, 1.72);
+  assert.ok(Math.abs(flatPos.x - -1.38) < 0.002, `Flat face must align to -1.38m, got ${flatPos.x}`);
+  // Corner clip check: diagonal corner hugs closer & smoother thanks to bevel instead of harsh sharp square snag
+  const cornerPos = new THREE.Vector3(-1.22, 0, -1.22);
+  cornerCrate.resolveMovement(cornerPos, 0.38, 1.72);
+  const distFromSharpCorner = Math.hypot(cornerPos.x + 1.0, cornerPos.z + 1.0);
+  assert.ok(distFromSharpCorner < 0.37, 'Beveled corner must curve smoothly inward compared to sharp 0.38m box corner');
 });

@@ -118,40 +118,54 @@ export class CollisionWorld {
   }
 
   /**
-   * Resolves horizontal circle-vs-AABB and circle-vs-cylinder collisions with smooth wall sliding.
+   * Resolves horizontal circle-vs-AABB and circle-vs-cylinder collisions with smooth wall sliding
+   * and subtle rounded corner beveling so Survivors & Killers hug tight loops without snagging on sharp corners.
    */
   resolveMovement(position: THREE.Vector3, radius: number, height: number): void {
     const bound = GAME_CONFIG.MAP_HALF_SIZE - radius - 0.35;
 
-    // 3 iterations ensure clean corner sliding
-    for (let iter = 0; iter < 3; iter++) {
+    // 4 iterations ensure silky-smooth corner hugging & multi-wall transitions
+    for (let iter = 0; iter < 4; iter++) {
       // Clamp within map perimeter
       if (position.x < -bound) position.x = -bound;
       if (position.x > bound) position.x = bound;
       if (position.z < -bound) position.z = -bound;
       if (position.z > bound) position.z = bound;
 
-      // Resolve against AABB boxes
+      // Resolve against AABB boxes (with rounded corner beveling on walls & loop props!)
       for (let i = 0; i < this.boxes.length; i++) {
         const b = this.boxes[i];
         if (!b.enabled) continue;
         if (b.maxY <= position.y + 0.05 || b.minY >= position.y + height) continue;
 
-        const closestX = Math.max(b.minX, Math.min(position.x, b.maxX));
-        const closestZ = Math.max(b.minZ, Math.min(position.z, b.maxZ));
+        const sizeX = b.maxX - b.minX;
+        const sizeZ = b.maxZ - b.minZ;
+        // Minkowski rounded AABB: flat sides keep exact 0mm plane alignment while 90° corners curve smoothly!
+        const bevel =
+          b.tag === 'wall' || b.tag === 'prop'
+            ? Math.min(0.14, sizeX * 0.22, sizeZ * 0.22)
+            : 0;
+        const innerMinX = b.minX + bevel;
+        const innerMaxX = b.maxX - bevel;
+        const innerMinZ = b.minZ + bevel;
+        const innerMaxZ = b.maxZ - bevel;
+        const effRadius = radius + bevel;
+
+        const closestX = Math.max(innerMinX, Math.min(position.x, innerMaxX));
+        const closestZ = Math.max(innerMinZ, Math.min(position.z, innerMaxZ));
 
         const dx = position.x - closestX;
         const dz = position.z - closestZ;
         const distSq = dx * dx + dz * dz;
 
-        if (distSq < radius * radius) {
+        if (distSq < effRadius * effRadius) {
           if (distSq > 1e-8) {
             const dist = Math.sqrt(distSq);
-            const push = radius - dist;
+            const push = effRadius - dist;
             position.x += (dx / dist) * push;
             position.z += (dz / dist) * push;
           } else {
-            // Center is inside box; push out along shortest axis
+            // Center is inside inner core; push out along shortest axis to exact outer face
             const penLeft = position.x - b.minX;
             const penRight = b.maxX - position.x;
             const penTop = position.z - b.minZ;
