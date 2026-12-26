@@ -14,6 +14,7 @@ import type {
 import type { CharacterAssetManager, LoadedCharacterAsset } from '../engine/CharacterAssetManager';
 import {
   createBearTrapModel,
+  createBlinkTargetReticle,
   createHatchetProjectileModel,
   createKillerViewModelById,
   disposeObject3D,
@@ -36,6 +37,11 @@ import type { BuiltMap } from '../world/MapBuilder';
 import { lookupZoneName } from '../world/MapLayoutData';
 import { CameraFeelController } from './CameraFeelController';
 import { CharacterActor } from './CharacterActor';
+import {
+  computeBlinkChargeDistance,
+  computeValidatedBlinkLanding,
+  NURSE_BLINK_CONFIG,
+} from './NurseBlinkSystem';
 import type { KillerPowerHud, PerkHudStatus, TrialHudSnapshot } from './TrialManager';
 import { VisualEffects } from './VisualEffects';
 
@@ -111,6 +117,7 @@ export class OnlineTrialManager {
   // Camera & audio temps
   private animClock = 0;
   private camFeel = new CameraFeelController();
+  private blinkReticle: { group: THREE.Group; ringMat: THREE.MeshBasicMaterial; coreMat: THREE.MeshBasicMaterial } | null = null;
   private camForward = new THREE.Vector3();
   private camUp = new THREE.Vector3(0, 1, 0);
 
@@ -146,6 +153,11 @@ export class OnlineTrialManager {
     this.killerViewModel = createKillerViewModelById(startPayload.killerId);
     this.killerViewModel.root.visible = startPayload.localRole === 'killer';
     this.camera.add(this.killerViewModel.root);
+
+    if (startPayload.killerId === 'nurse' && startPayload.localRole === 'killer') {
+      this.blinkReticle = createBlinkTargetReticle();
+      this.scene.add(this.blinkReticle.group);
+    }
 
     this.resetWorldInteractables();
     this.spawnActorsFromMeta(assetManager, customSurvivorTemplate, customKillerTemplate);
@@ -631,6 +643,14 @@ export class OnlineTrialManager {
     actor.overdriveCharge = s.overdriveCharge;
     actor.overdriveTimer = s.overdriveTimer;
     actor.chainsawBumpTimer = s.chainsawBumpTimer;
+    actor.blinkCharges = s.blinkCharges ?? 2;
+    actor.blinkMaxCharges = s.blinkMaxCharges ?? 2;
+    actor.blinkCharge = s.blinkCharge ?? 0;
+    actor.blinkCharging = Boolean(s.blinkCharging);
+    actor.blinkTraveling = Boolean(s.blinkTraveling);
+    actor.blinkChainTimer = s.blinkChainTimer ?? 0;
+    actor.blinkFatigueTimer = s.blinkFatigueTimer ?? 0;
+    actor.blinkUsedCount = s.blinkUsedCount ?? 0;
 
     // Sync Wraith cloak opacity smoothly!
     if (actor.role === 'killer' && actor.killerId === 'wraith') {
@@ -799,6 +819,15 @@ export class OnlineTrialManager {
         break;
       case 'overdrive':
         if (isLocalKiller || dist < 24 || !pos) this.audio.playOverdriveActivate();
+        break;
+      case 'nurse_charge':
+        this.audio.playNurseBlinkCharge(ev.num ?? 0.5, Math.max(0.1, 1 - dist / 38) * attenScale, isLocalKiller ? null : pos);
+        break;
+      case 'nurse_blink':
+        this.audio.playNurseBlinkWarp(Boolean(ev.flag), Math.max(0.15, 1 - dist / 46) * attenScale, isLocalKiller ? null : pos);
+        break;
+      case 'nurse_fatigue':
+        this.audio.playNurseFatigue(Math.max(0.12, 1 - dist / 28) * attenScale, isLocalKiller ? null : pos);
         break;
       case 'explosion':
         this.audio.playExplosion(Math.max(0.15, 1 - dist / 42) * attenScale, pos);
@@ -1036,6 +1065,7 @@ export class OnlineTrialManager {
       actor.activeAnim === 'vault' ||
       actor.chainsawBumpTimer > 0 ||
       actor.chainsawSprinting ||
+      actor.blinkTraveling ||
       actor.attackLungeTimer > 0;
 
     if (!lockedOnServer && actor.speed > 0.05) {
@@ -1062,6 +1092,33 @@ export class OnlineTrialManager {
 
     if (actor.role === 'killer') {
       actor.facingYaw = actor.yaw + Math.PI;
+      if (this.blinkReticle) {
+        if (actor.killerId === 'nurse' && actor.blinkCharging) {
+          const isChain = actor.blinkUsedCount > 0;
+          const aimX = Math.sin(actor.facingYaw);
+          const aimZ = Math.cos(actor.facingYaw);
+          const desiredDist = computeBlinkChargeDistance(actor.blinkCharge, isChain);
+          const maxDist = isChain
+            ? NURSE_BLINK_CONFIG.CHAIN_BLINK_MAX_DIST
+            : NURSE_BLINK_CONFIG.FIRST_BLINK_MAX_DIST;
+          const preview = computeValidatedBlinkLanding(
+            actor.position.x,
+            actor.position.z,
+            aimX,
+            aimZ,
+            desiredDist,
+            maxDist,
+            this.collision,
+          );
+          this.blinkReticle.group.visible = true;
+          this.blinkReticle.group.position.set(preview.x, 0, preview.z);
+          const colorHex = !preview.valid || preview.blockedByThickWall ? 0xf87171 : preview.piercedObstacle ? 0x38bdf8 : 0x67e8f9;
+          this.blinkReticle.ringMat.color.setHex(colorHex);
+          this.blinkReticle.coreMat.color.setHex(colorHex);
+        } else {
+          this.blinkReticle.group.visible = false;
+        }
+      }
     }
 
     // Smooth authoritative pull toward server state (stronger when locked or stationary)
@@ -1514,6 +1571,31 @@ export class OnlineTrialManager {
             ? 'ง้างขวานแล้ว — ปล่อยปุ่มเพื่อขว้าง!'
             : 'กด [คลิกขวา/F] ค้างแล้วปล่อยเพื่อขว้างขวาน';
       chargePct = k.hatchetWinding ? Math.round(k.hatchetWindup * 100) : Math.round((k.hatchets / k.hatchetMax) * 100);
+    } else if (k.killerId === 'nurse') {
+      overdriveActive = k.blinkChainTimer > 0;
+      countText =
+        k.blinkFatigueTimer > 0
+          ? `😮‍💨 ${k.blinkFatigueTimer.toFixed(1)}s`
+          : k.blinkChainTimer > 0
+            ? `⚡ CHAIN`
+            : `${k.blinkCharges} / ${k.blinkMaxCharges}`;
+      statusText =
+        k.blinkFatigueTimer > 0
+          ? 'อาการเหนื่อยหอบ (Fatigue) — ฟื้นตัวชั่วคราว'
+          : k.blinkCharging
+            ? 'กำลังชาร์จวาร์ปทะลุสิ่งกีดขวาง — ปล่อยปุ่มเพื่อวาร์ป!'
+            : k.blinkChainTimer > 0
+              ? k.blinkCharges > 0
+                ? '⚡ Chain Blink พร้อม! คลิกขวา: วาร์ปครั้งที่ 2 • คลิกซ้าย: ฟัน!'
+                : '🗡️ คลิกซ้ายฟันเหยื่อก่อนติด Fatigue!'
+              : k.blinkCharges > 0
+                ? 'เดินช้า (3.85 m/s) • กด [คลิกขวา/F] ค้างเพื่อชาร์จวาร์ป (Blink)'
+                : 'กำลังฟื้นฟูชาร์จ Blink...';
+      chargePct = k.blinkCharging
+        ? Math.round(k.blinkCharge * 100)
+        : k.blinkFatigueTimer > 0
+          ? Math.round((1 - Math.min(1, k.blinkFatigueTimer / 2.5)) * 100)
+          : Math.round((k.blinkCharges / k.blinkMaxCharges) * 100);
     } else {
       overdriveActive = k.overdriveTimer > 0;
       countText = overdriveActive ? `🔥 ${Math.ceil(k.overdriveTimer)}s` : `${Math.round(k.overdriveCharge * 100)}% OD`;
@@ -1602,6 +1684,11 @@ export class OnlineTrialManager {
     this.unsubscribeNet();
     this.camera.remove(this.killerViewModel.root);
     disposeObject3D(this.killerViewModel.root);
+    if (this.blinkReticle) {
+      this.scene.remove(this.blinkReticle.group);
+      disposeObject3D(this.blinkReticle.group);
+      this.blinkReticle = null;
+    }
     for (const trap of this.bearTraps.values()) {
       this.scene.remove(trap.mesh);
       disposeObject3D(trap.mesh);

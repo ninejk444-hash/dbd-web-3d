@@ -19,7 +19,7 @@ import { pickRandomMapId } from '../../src/world/MapLayoutData';
 import { ServerTrialSimulation, type SimParticipantSpec } from './ServerTrialSimulation';
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const VALID_KILLERS: KillerId[] = ['trapper', 'wraith', 'huntress', 'hillbilly'];
+const VALID_KILLERS: KillerId[] = ['trapper', 'wraith', 'huntress', 'hillbilly', 'nurse'];
 const VALID_ITEMS: SurvivorItemId[] = ['none', 'medkit', 'flashlight', 'toolbox', 'map', 'key'];
 const VALID_DIFFS: BotDifficulty[] = ['easy', 'normal', 'hard'];
 const VALID_MAPS: Array<MapId | 'random'> = ['blackforge', 'blood_asylum', 'graveyard_woods', 'random'];

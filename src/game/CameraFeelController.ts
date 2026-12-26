@@ -32,6 +32,7 @@ export class CameraFeelController {
   private smoothCamRoll = 0;
   private smoothCamKickPitch = 0;
   private smoothActionCamDip = 0;
+  private smoothKillerFov = 70;
   private hatchetThrowRecoil = 0;
 
   private readonly camPivot = new THREE.Vector3();
@@ -71,14 +72,15 @@ export class CameraFeelController {
 
     this.hatchetThrowRecoil = Math.max(0, this.hatchetThrowRecoil - dt * 3.8);
 
-    // 2. Stride-locked locomotion bob + subtle breathing when standing still
+    // 2. Stride-locked locomotion bob (Nurse floats silently with hypnotic hover instead of heavy boot stomps!)
     const moveBlend = Math.max(0, Math.min(1, k.kinematics.speed / 3.8));
     const phase = k.kinematics.stridePhase;
     const isChainsawSprint = k.chainsawSprinting;
-    const bobAmpY = isChainsawSprint ? 0.062 : 0.044;
-    const strideBobY = Math.abs(Math.sin(phase)) * bobAmpY;
-    const strideBobX = Math.cos(phase) * (isChainsawSprint ? 0.026 : 0.016);
-    const idleBreathY = Math.sin(animClock * 1.65) * 0.008;
+    const isNurse = k.killerId === 'nurse';
+    const bobAmpY = isNurse ? 0.024 : isChainsawSprint ? 0.062 : 0.044;
+    const strideBobY = isNurse ? Math.sin(animClock * 3.0) * 0.028 : Math.abs(Math.sin(phase)) * bobAmpY;
+    const strideBobX = isNurse ? Math.cos(animClock * 1.5) * 0.01 : Math.cos(phase) * (isChainsawSprint ? 0.026 : 0.016);
+    const idleBreathY = Math.sin(animClock * 1.65) * (isNurse ? 0.018 : 0.008);
     const bobY = strideBobY * moveBlend + idleBreathY * (1 - moveBlend);
     const bobX = strideBobX * moveBlend;
 
@@ -167,6 +169,29 @@ export class CameraFeelController {
       stunYaw = Math.sin(animClock * 24) * 0.085 * stunAmt;
       targetKickPitch -= 0.26 * stunAmt;
       targetRoll += Math.sin(animClock * 20) * 0.11 * stunAmt;
+    }
+
+    // The Pale Matron (Nurse): Post-Blink Fatigue dramatic head slump & dizzy gasping sway!
+    if (k.killerId === 'nurse' && k.blinkFatigueTimer > 0) {
+      const fatFrac = Math.min(1, k.blinkFatigueTimer / 0.45);
+      targetKickPitch -= 0.56 * fatFrac;
+      targetDip -= 0.24 * fatFrac;
+      targetRoll += Math.sin(animClock * 4.2) * 0.075 * fatFrac;
+    }
+
+    // Dynamic FOV Warp for Nurse Blink Travel (+22 deg spectral rush) & Charge focus!
+    const desiredFov =
+      k.killerId === 'nurse' && k.blinkTraveling
+        ? 92
+        : k.killerId === 'nurse' && k.blinkCharging
+          ? 70 + k.blinkCharge * 6
+          : k.chainsawSprinting
+            ? 78
+            : 70;
+    this.smoothKillerFov += (desiredFov - this.smoothKillerFov) * (1 - Math.exp(-14 * dt));
+    if (Math.abs(camera.fov - this.smoothKillerFov) > 0.08) {
+      camera.fov = this.smoothKillerFov;
+      camera.updateProjectionMatrix();
     }
 
     // Smooth camera response springs
@@ -289,6 +314,27 @@ export class CameraFeelController {
           const od = k.overdriveTimer > 0;
           motorMesh.material.emissive.setHex(od ? 0xff4c12 : 0x000000);
           motorMesh.material.emissiveIntensity = od ? 1.4 + Math.sin(animClock * 12) * 0.4 : 0;
+        }
+      } else if (k.killerId === 'nurse') {
+        const ch = k.blinkCharging ? Math.max(0.15, k.blinkCharge) : 0;
+        const fatigueDrop = k.blinkFatigueTimer > 0 ? -0.22 : 0;
+        const trembleX = ch > 0 ? Math.sin(animClock * 42) * 0.012 * ch : 0;
+        const trembleY = ch > 0 ? Math.cos(animClock * 38) * 0.012 * ch : 0;
+        sp.position.set(
+          -0.34 + ch * 0.18 + trembleX + this.weaponSwayX * 0.9,
+          -0.34 + ch * 0.22 + fatigueDrop + trembleY + this.weaponSwayY * 0.9 + bobY * 0.4,
+          -0.52 - (k.blinkTraveling ? 0.16 : ch * 0.08),
+        );
+        sp.rotation.set(0.15 - ch * 0.55 + (k.blinkFatigueTimer > 0 ? 0.5 : 0), 0.22 - ch * 0.18, -0.12 + trembleX * 3);
+        const orbMesh = sp.getObjectByName('nurse_blink_orb') as THREE.Mesh | undefined;
+        if (orbMesh && orbMesh.material instanceof THREE.MeshStandardMaterial) {
+          const hasCharge = k.blinkCharges > 0;
+          const activeGlow = k.blinkTraveling ? 3.2 : ch > 0 ? 1.6 + ch * 2.2 : k.blinkChainTimer > 0 ? 2.4 : hasCharge ? 0.95 : 0.15;
+          orbMesh.scale.setScalar(0.75 + ch * 0.65 + (k.blinkTraveling ? 0.5 : 0));
+          orbMesh.rotation.y = animClock * (2 + ch * 8);
+          orbMesh.material.emissive.setHex(k.blinkChainTimer > 0 ? 0x38bdf8 : 0x22d3ee);
+          orbMesh.material.emissiveIntensity = activeGlow;
+          orbMesh.material.opacity = k.blinkFatigueTimer > 0 ? 0.15 : 0.78;
         }
       }
     }

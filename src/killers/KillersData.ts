@@ -77,6 +77,21 @@ export const KILLERS_LIST: ReadonlyArray<KillerDef> = [
     powerDescTh: 'เร่งเลื่อยยนต์พุ่งด้วยความเร็วสูง 9.2–11.0 m/s ฟันทีเดียวล้มทันที (Insta-Down!) และตัดพัง Pallet ที่ขวางทางขาดกระจุย!',
     controlHintTh: 'คลิกขวา / F ค้าง: เร่งเครื่องและพุ่งด้วยเลื่อยยนต์',
   },
+  {
+    id: 'nurse',
+    nameEn: 'The Pale Matron',
+    nameTh: 'นางพยาบาลวิญญาณ (เนิร์ส)',
+    realName: 'Clara Vance',
+    icon: '🩺',
+    difficultyTh: 'ขั้นสูงมาก',
+    baseSpeed: 3.85,
+    terrorRadius: 32,
+    lullabyRadius: 0,
+    powerNameEn: 'Spectral Blink',
+    powerNameTh: 'วาร์ปทะลุสิ่งกีดขวาง (Blink • 2 ชาร์จ)',
+    powerDescTh: 'เดินช้ากว่าเหยื่อ (3.85 m/s) แต่สามารถชาร์จวาร์ปทะลุกำแพงและสิ่งกีดขวางได้ไกลถึง 20m พร้อม Chain Blink ต่อเนื่องครั้งที่ 2 ก่อนติดอาการเหนื่อยหอบ (Fatigue)!',
+    controlHintTh: 'คลิกขวา / F ค้างแล้วปล่อย: ชาร์จวาร์ป (Blink) • กดซ้ำใน 1.75 วิ: วาร์ปต่อเนื่อง (Chain Blink)',
+  },
 ];
 
 export const KILLER_BY_ID: Record<KillerId, KillerDef> = {
@@ -84,6 +99,7 @@ export const KILLER_BY_ID: Record<KillerId, KillerDef> = {
   wraith: KILLERS_LIST[1],
   huntress: KILLERS_LIST[2],
   hillbilly: KILLERS_LIST[3],
+  nurse: KILLERS_LIST[4],
 };
 
 export function pickRandomKillerId(): KillerId {

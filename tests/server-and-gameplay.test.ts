@@ -7,6 +7,12 @@ import type { ServerToClientMessage } from '../src/net/NetProtocol';
 import { generateBloodwebGraph, OUTFIT_BY_ID, ProgressionManager } from '../src/progression/ProgressionManager';
 import * as THREE from 'three';
 import { buildHeadlessMacMillanMap, buildHeadlessMap } from '../server/src/HeadlessMap';
+import {
+  computeBlinkChargeDistance,
+  computeValidatedBlinkLanding,
+  NURSE_BLINK_CONFIG,
+} from '../src/game/NurseBlinkSystem';
+import { KILLER_BY_ID } from '../src/killers/KillersData';
 import { CollisionWorld } from '../src/world/CollisionWorld';
 import { evaluateFairLoopMetrics, evaluateThreeGenSpread } from '../src/world/DynamicMapSpawner';
 import { getDynamicMapLayout, MAPS_LIST } from '../src/world/MapLayoutData';
@@ -31,7 +37,7 @@ function makeMockClient(
 }
 
 function makeSim(opts?: {
-  killerId?: 'trapper' | 'wraith' | 'huntress' | 'hillbilly';
+  killerId?: 'trapper' | 'wraith' | 'huntress' | 'hillbilly' | 'nurse';
   killerPerks?: SimParticipantSpec['perks'];
   survivorPerks?: SimParticipantSpec['perks'];
   onFinished?: (payloads: Map<string, unknown>) => void;
@@ -735,4 +741,104 @@ test('Fair Looping Collision: chest-high peek LOS vs overhead wall block & smoot
   cornerCrate.resolveMovement(cornerPos, 0.38, 1.72);
   const distFromSharpCorner = Math.hypot(cornerPos.x + 1.0, cornerPos.z + 1.0);
   assert.ok(distFromSharpCorner < 0.37, 'Beveled corner must curve smoothly inward compared to sharp 0.38m box corner');
+});
+
+test('The Pale Matron (Nurse): Charge-to-Distance, Wall Landing Validation, Chain Blink & Fatigue simulation', () => {
+  // 1. Tradeoff: slower base walking speed than Survivor (3.85 < 4.0)
+  assert.equal(KILLER_BY_ID.nurse.baseSpeed, 3.85);
+  assert.ok(KILLER_BY_ID.nurse.baseSpeed < 4.0);
+
+  // 2. Charge-to-Distance scaling (Blink #1 vs Chain Blink #2)
+  assert.equal(computeBlinkChargeDistance(0, false), NURSE_BLINK_CONFIG.MIN_BLINK_DIST);
+  assert.equal(computeBlinkChargeDistance(1, false), NURSE_BLINK_CONFIG.FIRST_BLINK_MAX_DIST);
+  assert.ok(computeBlinkChargeDistance(0.5, false) > 10 && computeBlinkChargeDistance(0.5, false) < 12);
+  assert.equal(computeBlinkChargeDistance(1, true), NURSE_BLINK_CONFIG.CHAIN_BLINK_MAX_DIST);
+
+  // 3. Landing Validation / Raycasting: thin wall pierce vs thick wall insufficient-charge refusal!
+  const cw = new CollisionWorld();
+  cw.addBox(0, 2.0, 4.0, 10.0, 4.0, 0.42, 'wall', true); // Thin 0.42m wall at z = 4
+  cw.addBox(0, 2.0, -5.0, 10.0, 4.0, 4.5, 'wall', true); // Thick 4.5m solid block from z=-7.25..-2.75
+
+  // Piercing thin wall at z=4 with 7m charge -> lands cleanly on far side (z=7)!
+  const thinPierce = computeValidatedBlinkLanding(0, 0, 0, 1, 7.0, 20.0, cw);
+  assert.equal(thinPierce.valid, true);
+  assert.equal(thinPierce.piercedObstacle, true);
+  assert.ok(thinPierce.z > 6.5, `Expected landing beyond thin wall, got z=${thinPierce.z}`);
+  assert.equal(cw.isPointBlocked(thinPierce.x, thinPierce.z, 0.44, true), false);
+
+  // Aiming with insufficient 4.0m charge straight into the middle of the thick 4.5m block (z=-4) -> must NOT pierce!
+  const thickBlocked = computeValidatedBlinkLanding(0, 0, 0, -1, 4.0, 20.0, cw);
+  assert.equal(thickBlocked.blockedByThickWall, true);
+  assert.ok(thickBlocked.z > -2.75, `Must snap to near side before thick block (z > -2.75), got z=${thickBlocked.z}`);
+  assert.equal(cw.isPointBlocked(thickBlocked.x, thickBlocked.z, 0.44, true), false);
+
+  // Charging enough (9.5m) cleanly clears the entire thick 4.5m block to z=-9.5!
+  const thickPierce = computeValidatedBlinkLanding(0, 0, 0, -1, 9.5, 20.0, cw);
+  assert.equal(thickPierce.valid, true);
+  assert.equal(thickPierce.piercedObstacle, true);
+  assert.ok(thickPierce.z < -8.0);
+  assert.equal(cw.isPointBlocked(thickPierce.x, thickPierce.z, 0.44, true), false);
+
+  // 4. Full ServerTrialSimulation: Charge -> Blink #1 -> Chain Blink #2 window -> Fatigue -> Recharge!
+  const sim = makeSim({ killerId: 'nurse' });
+  const nurse = sim.killer;
+  nurse.position.set(0, 0, 16); // Open South yard facing North (-Z, yaw=0 -> facingYaw=PI -> dir=(0,-1))
+  nurse.yaw = 0;
+
+  // Step A: Hold useItem for 0.8s -> verify slowed charge speed & rising blinkCharge
+  for (let i = 0; i < 16; i++) {
+    sim.receiveInput('cli_killer', {
+      seq: i + 1, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    sim.step(0.05);
+  }
+  assert.equal(nurse.blinkCharging, true);
+  assert.ok(nurse.blinkCharge >= 0.35, `Expected blinkCharge >= 0.35, got ${nurse.blinkCharge}`);
+  assert.ok(nurse.speed <= NURSE_BLINK_CONFIG.CHARGE_MOVE_SPEED + 0.05, 'Nurse must move slowly while charging Blink');
+  const preBlinkZ = nurse.position.z;
+
+  // Step B: Release useItem -> Blink #1 executes & travels forward!
+  sim.receiveInput('cli_killer', {
+    seq: 20, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  sim.step(0.05);
+  assert.equal(nurse.blinkTraveling, true);
+  assert.equal(nurse.blinkCharges, 1);
+
+  // Complete Blink #1 travel (~0.35s) -> enters Chain Blink window (1.75s)!
+  for (let i = 0; i < 8; i++) sim.step(0.05);
+  assert.equal(nurse.blinkTraveling, false);
+  assert.ok(preBlinkZ - nurse.position.z >= 5.0, `Nurse should have blinked forward >= 5m, moved ${preBlinkZ - nurse.position.z}m`);
+  assert.equal(nurse.blinkUsedCount, 1);
+  assert.ok(nurse.blinkChainTimer > 1.2, `Expected ~1.75s chain window, got ${nurse.blinkChainTimer}`);
+
+  // Step C: Charge & release Chain Blink #2 within the Chain Blink window!
+  for (let i = 0; i < 8; i++) {
+    sim.receiveInput('cli_killer', {
+      seq: 30 + i, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    sim.step(0.05);
+  }
+  assert.equal(nurse.blinkCharging, true);
+  sim.receiveInput('cli_killer', {
+    seq: 40, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  for (let i = 0; i < 10; i++) sim.step(0.05);
+  assert.equal(nurse.blinkCharges, 0);
+  assert.equal(nurse.blinkUsedCount, 2);
+
+  // Step D: Let post-Blink #2 window expire -> enters Fatigue (~2.5s), cannot attack & moves slowly!
+  for (let i = 0; i < 30; i++) sim.step(0.05);
+  assert.ok(nurse.blinkFatigueTimer > 1.5, `Expected Nurse to enter Fatigue, got ${nurse.blinkFatigueTimer}`);
+  sim.receiveInput('cli_killer', {
+    seq: 60, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+    sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: true,
+  });
+  sim.step(0.05);
+  assert.equal(nurse.attackLungeTimer, 0, 'Nurse must NOT be able to attack during Fatigue');
+  assert.ok(nurse.speed <= NURSE_BLINK_CONFIG.FATIGUE_MOVE_SPEED + 0.05, 'Nurse must stumble slowly during Fatigue');
 });

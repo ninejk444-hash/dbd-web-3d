@@ -16,6 +16,7 @@ export const GAME_CONFIG = {
   KILLER_CARRY_SPEED: 3.68,
   KILLER_LUNGE_SPEED: 6.8,
   KILLER_HUNTRESS_SPEED: 4.4,
+  KILLER_NURSE_SPEED: 3.85,
 
   // Bloodlust speed bonuses during sustained chase
   BLOODLUST_TIER1_TIME: 15,
@@ -96,7 +97,7 @@ export type GameRole = 'survivor' | 'killer';
 export type GameMode = 'trial_bots' | 'online_trial' | 'sandbox';
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
 export type MovementStance = 'idle' | 'crouch' | 'walk' | 'sprint';
-export type KillerId = 'trapper' | 'wraith' | 'huntress' | 'hillbilly';
+export type KillerId = 'trapper' | 'wraith' | 'huntress' | 'hillbilly' | 'nurse';
 export type MapId = 'blackforge' | 'blood_asylum' | 'graveyard_woods';
 export type HealthState = 'healthy' | 'injured' | 'dying' | 'hooked' | 'sacrificed' | 'escaped';
 

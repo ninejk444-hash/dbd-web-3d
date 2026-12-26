@@ -112,6 +112,23 @@ export class ServerActor {
   public overdriveCharge = 0;
   public overdriveTimer = 0;
   public chainsawBumpTimer = 0;
+  // The Pale Matron (Nurse): Blink & Chain Blink + Post-Blink Fatigue states
+  public blinkCharges = 2;
+  public blinkMaxCharges = 2;
+  public blinkRechargeTimer = 0;
+  public blinkCharge = 0;
+  public blinkCharging = false;
+  public blinkChargeHoldTime = 0;
+  public blinkTraveling = false;
+  public blinkTravelTimer = 0;
+  public blinkTravelDuration = 0.22;
+  public readonly blinkStartPos = new THREE.Vector3();
+  public readonly blinkTargetPos = new THREE.Vector3();
+  public blinkChainTimer = 0;
+  public blinkUsedCount = 0;
+  public blinkSwungInChain = false;
+  public blinkFatigueTimer = 0;
+  public blinkFatigueDuration = 2.0;
 
   // Carry / Hook / Locker links
   public carriedByKiller = false;
@@ -232,7 +249,13 @@ export class ServerActor {
   }
 
   isBusy(): boolean {
-    return this.stunTimer > 0 || this.actionLockTimer > 0 || this.vaultMotion !== null;
+    return (
+      this.stunTimer > 0 ||
+      this.actionLockTimer > 0 ||
+      this.vaultMotion !== null ||
+      this.blinkTraveling ||
+      this.blinkFatigueTimer > 0
+    );
   }
 
   setAnimState(desired: DBDAnimState): void {
@@ -309,6 +332,14 @@ export class ServerActor {
       overdriveCharge: Math.round(this.overdriveCharge * 100) / 100,
       overdriveTimer: Math.round(this.overdriveTimer * 10) / 10,
       chainsawBumpTimer: Math.round(this.chainsawBumpTimer * 100) / 100,
+      blinkCharges: this.blinkCharges,
+      blinkMaxCharges: this.blinkMaxCharges,
+      blinkCharge: Math.round(this.blinkCharge * 100) / 100,
+      blinkCharging: this.blinkCharging,
+      blinkTraveling: this.blinkTraveling,
+      blinkChainTimer: Math.round(this.blinkChainTimer * 100) / 100,
+      blinkFatigueTimer: Math.round(this.blinkFatigueTimer * 100) / 100,
+      blinkUsedCount: this.blinkUsedCount,
     };
   }
 }

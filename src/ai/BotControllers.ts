@@ -1008,6 +1008,43 @@ export class KillerBotAI extends BaseBotBrain {
         }
       }
 
+      // === THE PALE MATRON (NURSE) CHASE LOGIC: Charge-to-Distance Blink THROUGH walls + Chain Blink! ===
+      if (killer.killerId === 'nurse' && killer.blinkFatigueTimer <= 0 && !killer.blinkTraveling) {
+        const isChain = killer.blinkUsedCount > 0;
+        const maxRange = isChain ? 12.0 : 20.0;
+        const minRange = isChain ? 2.2 : 2.5;
+        // Lead aim along Survivor's velocity so Nurse intercepts mid-loop!
+        const leadSec = Math.min(0.45, dTarget / 22);
+        const aimDx = target.position.x + Math.sin(target.facingYaw) * target.speed * leadSec - killer.position.x;
+        const aimDz = target.position.z + Math.cos(target.facingYaw) * target.speed * leadSec - killer.position.z;
+        const aimDist = Math.hypot(aimDx, aimDz) || 1;
+        const aimNx = aimDx / aimDist;
+        const aimNz = aimDz / aimDist;
+
+        if (killer.blinkCharging) {
+          const chargedDist = minRange + killer.blinkCharge * (maxRange - minRange);
+          const desiredDist = Math.min(maxRange - 0.5, Math.max(minRange + 0.3, aimDist - 0.55));
+          if (chargedDist >= desiredDist || killer.blinkCharge >= 0.96) {
+            // Release useItem to BLINK directly onto the Survivor (even through walls)!
+            return { ...idleIntent, moveX: aimNx, moveZ: aimNz, useItem: false };
+          }
+          return { ...idleIntent, moveX: aimNx, moveZ: aimNz, useItem: true };
+        }
+
+        // In Chain Blink window: immediately Lunge if close, otherwise Chain Blink #2 to finish intercept!
+        if (killer.blinkChainTimer > 0) {
+          if (dTarget <= profile.killerLungeRange + 0.25 && clearStrikeLine) {
+            return { ...idleIntent, moveX: toTX, moveZ: toTZ, attack: true };
+          }
+          if (killer.blinkCharges > 0 && dTarget >= 2.8 && dTarget <= 11.5) {
+            return { ...idleIntent, moveX: aimNx, moveZ: aimNz, useItem: true };
+          }
+        } else if (killer.blinkCharges > 0 && dTarget >= 4.2 && dTarget <= 19.2 && killer.attackCooldownTimer <= 0) {
+          // Initiate Blink #1 — even if a wall or loop sits between Nurse and Survivor!
+          return { ...idleIntent, moveX: aimNx, moveZ: aimNz, useItem: true };
+        }
+      }
+
       // Melee Lunge whenever target is in range with unobstructed vision line (and not Cloaked!)
       if (!killer.isCloaked && dTarget <= profile.killerLungeRange && clearStrikeLine && killer.attackCooldownTimer <= 0) {
         return { ...idleIntent, moveX: toTX, moveZ: toTZ, attack: true };

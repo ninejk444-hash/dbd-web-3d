@@ -269,6 +269,20 @@ export function updateBiomechanicalRig(
           lForearmX = -0.34;
           rArmX = 0.08 - b * 0.03;
           rForearmX = -0.42;
+        } else if (kId === 'nurse') {
+          // Haunting levitating hospital matron hover — feet never touch the floor!
+          const floatBob = Math.sin(time * 2.2) * 0.085;
+          hipY = rig.baseHipY + 0.08 + floatBob;
+          spinePitch = 0.12 + b * 0.03;
+          chestPitch = 0.08 + b * 0.025;
+          headPitch = 0.18 + Math.sin(time * 1.4) * 0.05;
+          headRoll = Math.sin(time * 1.15) * 0.14;
+          lArmX = -0.32 + b * 0.06;
+          lArmZ = -0.14;
+          lForearmX = -0.62;
+          rArmX = 0.14 + b * 0.04;
+          rArmZ = 0.16;
+          rForearmX = -0.34;
         } else {
           // The Trapper: heavy imposing breathing
           hipY = rig.baseHipY + b * 0.016;
@@ -329,6 +343,24 @@ export function updateBiomechanicalRig(
           rArmX = 0.14 + s * 0.36;
           rArmZ = 0.16;
           rForearmX = -0.45;
+        } else if (kId === 'nurse') {
+          // Eerie gliding float — tilts forward hauntingly with trailing legs!
+          const floatBob = Math.sin(time * 3.1) * 0.095;
+          hipY = rig.baseHipY + 0.12 + floatBob;
+          spinePitch = 0.24;
+          chestPitch = 0.12;
+          headPitch = -0.12;
+          headRoll = Math.sin(time * 1.8) * 0.12;
+          lThighX = 0.32 + Math.sin(time * 2.6) * 0.08;
+          rThighX = 0.24 - Math.sin(time * 2.6) * 0.08;
+          lShinX = 0.45;
+          rShinX = 0.38;
+          lArmX = -0.44 + Math.sin(time * 2.4) * 0.08;
+          lArmZ = -0.16;
+          lForearmX = -0.72;
+          rArmX = 0.22;
+          rArmZ = 0.18;
+          rForearmX = -0.38;
         } else if (kId === 'wraith') {
           // Fast eerie gliding predator stride (even smoother when Cloaked!)
           applyHumanGait(c, ctx.isCloaked ? 0.72 : 0.62, 0.85, 0.1, 0.34, 0.045);

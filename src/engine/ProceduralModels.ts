@@ -1088,6 +1088,202 @@ export function createHillbillyRig(): ArticulatedCharacterRig {
   };
 }
 
+/**
+ * 18-Joint Articulated Killer #5 — The Pale Matron (Nurse archetype, 1.96m floating)
+ * Tattered asylum nurse dress, gauzy spectral bandage veil hood, glowing Blink left hand,
+ * and serrated surgical Bone Saw in her right hand!
+ */
+export function createNurseRig(): ArticulatedCharacterRig {
+  const root = new THREE.Group();
+  const baseHipY = 1.12; // Floats hauntingly ~0.22m off the ground!
+  const hips = new THREE.Group();
+  hips.position.y = baseHipY;
+  root.add(hips);
+
+  const dressMat = new THREE.MeshStandardMaterial({ color: 0x5c686a, roughness: 0.9 });
+  const apronMat = new THREE.MeshStandardMaterial({ color: 0x9fa6a2, roughness: 0.92 });
+  const veilMat = new THREE.MeshStandardMaterial({ color: 0x8a918e, roughness: 0.95 });
+  const bloodMat = new THREE.MeshStandardMaterial({ color: 0x6b1014, roughness: 0.35, metalness: 0.12 });
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x9aa4ae, roughness: 0.28, metalness: 0.88 });
+  const spiritOrbMat = new THREE.MeshStandardMaterial({
+    color: 0xa5f3fc,
+    emissive: 0x22d3ee,
+    emissiveIntensity: 1.8,
+    transparent: true,
+    opacity: 0.78,
+    roughness: 0.2,
+  });
+
+  // Tattered nurse skirt flaring downward around floating legs
+  const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.78, 12, 1, true), dressMat);
+  skirt.position.set(0, -0.32, 0);
+  skirt.castShadow = true;
+  hips.add(skirt);
+
+  const apronHem = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.52, 0.14), apronMat);
+  apronHem.position.set(0, -0.22, 0.13);
+  hips.add(apronHem);
+
+  const bloodSplatter = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.15), bloodMat);
+  bloodSplatter.position.set(0.04, -0.32, 0.135);
+  hips.add(bloodSplatter);
+
+  const spine = new THREE.Group();
+  spine.position.y = 0.08;
+  hips.add(spine);
+
+  const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.26, 12), dressMat);
+  waist.position.y = 0.13;
+  spine.add(waist);
+
+  const chest = new THREE.Group();
+  chest.position.y = 0.24;
+  spine.add(chest);
+
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.2, 8, 12), dressMat);
+  torso.scale.set(1.06, 1.0, 0.78);
+  torso.position.y = 0.14;
+  torso.castShadow = true;
+  chest.add(torso);
+
+  const bib = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.34, 0.18), apronMat);
+  bib.position.set(0, 0.12, 0.09);
+  chest.add(bib);
+
+  // Subtle tattered nurse cross emblem on chest bib
+  const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.11, 0.02), bloodMat);
+  crossV.position.set(0, 0.17, 0.185);
+  const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.032, 0.02), bloodMat);
+  crossH.position.set(0, 0.17, 0.185);
+  chest.add(crossV, crossH);
+
+  // Tilted ghostly shrouded head wrapped in hospital bandages & tattered nurse cap!
+  const neck = new THREE.Group();
+  neck.position.set(0, 0.36, 0.02);
+  chest.add(neck);
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.08, 0.02);
+  neck.add(head);
+
+  const shroudedHead = new THREE.Mesh(new THREE.SphereGeometry(0.132, 14, 12), veilMat);
+  shroudedHead.scale.set(0.92, 1.12, 1.02);
+  shroudedHead.position.y = 0.1;
+  shroudedHead.castShadow = true;
+  head.add(shroudedHead);
+
+  // Draped shroud veil hanging down back & sides of head
+  const veilBack = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 10), veilMat);
+  veilBack.position.set(0, 0.03, -0.05);
+  veilBack.rotation.x = 0.24;
+  head.add(veilBack);
+
+  // Vintage folded nurse cap perched on top of veil
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.07), apronMat);
+  cap.position.set(0, 0.24, 0.02);
+  cap.rotation.x = -0.22;
+  head.add(cap);
+
+  // Slender ghostly arms: Right carries serrated Bone Saw, Left channels spectral Blink orb!
+  const makeArm = (side: -1 | 1) => {
+    const upper = new THREE.Group();
+    upper.position.set(side * 0.23, 0.28, 0);
+    const uMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.24, 6, 8), dressMat);
+    uMesh.position.y = -0.15;
+    uMesh.castShadow = true;
+    upper.add(uMesh);
+
+    const forearm = new THREE.Group();
+    forearm.position.set(0, -0.32, 0);
+    const fMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.24, 6, 8), veilMat);
+    fMesh.position.y = -0.14;
+    fMesh.castShadow = true;
+    forearm.add(fMesh);
+
+    const hand = new THREE.Group();
+    hand.position.set(0, -0.3, 0);
+    const hMesh = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), veilMat);
+    hand.add(hMesh);
+
+    if (side === 1) {
+      // Surgical Bone Saw in right hand
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.18, 8), bloodMat);
+      handle.rotation.x = Math.PI / 2;
+      handle.position.set(0, -0.02, 0.08);
+      const sawBlade = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.08, 0.44), bladeMat);
+      sawBlade.position.set(0, -0.02, 0.34);
+      const bloodEdge = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.024, 0.38), bloodMat);
+      bloodEdge.position.set(0, -0.055, 0.34);
+      hand.add(handle, sawBlade, bloodEdge);
+    } else {
+      // Glowing Spectral Blink Orb swirling in left palm!
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), spiritOrbMat);
+      orb.position.set(0, -0.03, 0.08);
+      hand.add(orb);
+    }
+
+    forearm.add(hand);
+    upper.add(forearm);
+    chest.add(upper);
+    return { upper, forearm, hand };
+  };
+
+  const leftArm = makeArm(-1);
+  const rightArm = makeArm(1);
+
+  const makeLeg = (side: -1 | 1) => {
+    const thigh = new THREE.Group();
+    thigh.position.set(side * 0.1, -0.06, 0);
+    const tMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.26, 6, 8), dressMat);
+    tMesh.position.y = -0.18;
+    thigh.add(tMesh);
+
+    const shin = new THREE.Group();
+    shin.position.set(0, -0.36, 0);
+    const sMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.26, 6, 8), veilMat);
+    sMesh.position.y = -0.18;
+    shin.add(sMesh);
+
+    const foot = new THREE.Group();
+    foot.position.set(0, -0.38, 0);
+    const fMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.12, 6, 8), veilMat);
+    fMesh.rotation.x = Math.PI * 0.68; // Toes dangling downward while floating!
+    fMesh.position.set(0, -0.04, 0.03);
+    foot.add(fMesh);
+
+    shin.add(foot);
+    thigh.add(shin);
+    hips.add(thigh);
+    return { thigh, shin, foot };
+  };
+
+  const leftLeg = makeLeg(-1);
+  const rightLeg = makeLeg(1);
+
+  return {
+    root,
+    hips,
+    spine,
+    chest,
+    neck,
+    head,
+    leftUpperArm: leftArm.upper,
+    leftForearm: leftArm.forearm,
+    leftHand: leftArm.hand,
+    rightUpperArm: rightArm.upper,
+    rightForearm: rightArm.forearm,
+    rightHand: rightArm.hand,
+    leftThigh: leftLeg.thigh,
+    leftShin: leftLeg.shin,
+    leftFoot: leftLeg.foot,
+    rightThigh: rightLeg.thigh,
+    rightShin: rightLeg.shin,
+    rightFoot: rightLeg.foot,
+    baseHipY,
+    killerId: 'nurse',
+  };
+}
+
 export function createKillerRigById(killerId: KillerId): ArticulatedCharacterRig {
   switch (killerId) {
     case 'wraith':
@@ -1096,6 +1292,8 @@ export function createKillerRigById(killerId: KillerId): ArticulatedCharacterRig
       return createHuntressRig();
     case 'hillbilly':
       return createHillbillyRig();
+    case 'nurse':
+      return createNurseRig();
     case 'trapper':
     default:
       return createTrapperRig();
@@ -1311,6 +1509,55 @@ export function createKillerViewModelById(killerId: KillerId): KillerViewModelBu
     return { root, primaryWeapon, secondaryPower: hatchetHand };
   }
 
+  if (killerId === 'nurse') {
+    // Primary: Serrated Surgical Bone Saw in Right Hand
+    const primaryWeapon = new THREE.Group();
+    const bandageMat = new THREE.MeshStandardMaterial({ color: 0x949c9a, roughness: 0.9 });
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.2, 8), woodMat);
+    grip.position.set(0, -0.02, 0.04);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, 0.08), bladeMat);
+    guard.position.set(0, 0.08, -0.02);
+    const sawBlade = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.44, 0.095), bladeMat);
+    sawBlade.position.set(0, 0.3, -0.05);
+    sawBlade.rotation.x = 0.16;
+    const serratedBlood = new THREE.Mesh(new THREE.BoxGeometry(0.019, 0.38, 0.028), bloodMat);
+    serratedBlood.position.set(0, 0.3, -0.095);
+    serratedBlood.rotation.x = 0.16;
+    const wrist = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.22, 6, 8), bandageMat);
+    wrist.rotation.x = Math.PI / 2;
+    wrist.position.set(0, -0.07, 0.16);
+    primaryWeapon.add(wrist, grip, guard, sawBlade, serratedBlood);
+    primaryWeapon.position.set(0.35, -0.34, -0.5);
+    primaryWeapon.rotation.set(0.12, -0.18, 0.14);
+    root.add(primaryWeapon);
+
+    // Secondary: Bandaged Left Spirit Hand clutching pulsing Spectral Blink Energy!
+    const spiritHand = new THREE.Group();
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.22, 6, 8), bandageMat);
+    forearm.rotation.x = Math.PI * 0.42;
+    forearm.position.set(0, -0.06, 0.12);
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), bandageMat);
+    palm.scale.set(1.0, 0.75, 1.2);
+    palm.position.set(0, 0.02, -0.02);
+    const blinkOrbMat = new THREE.MeshStandardMaterial({
+      color: 0xcffafe,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 1.4,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.15,
+    });
+    const blinkOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 1), blinkOrbMat);
+    blinkOrb.name = 'nurse_blink_orb';
+    blinkOrb.position.set(0.02, 0.09, -0.06);
+    spiritHand.add(forearm, palm, blinkOrb);
+    spiritHand.position.set(-0.34, -0.34, -0.52);
+    spiritHand.rotation.set(0.15, 0.22, -0.12);
+    root.add(spiritHand);
+
+    return { root, primaryWeapon, secondaryPower: spiritHand };
+  }
+
   // The Hillbilly: Right-hand Cattle Mallet + Left-hand Bloodied Chainsaw!
   const primaryWeapon = new THREE.Group();
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.48, 8), woodMat);
@@ -1348,6 +1595,51 @@ export function createKillerViewModelById(killerId: KillerId): KillerViewModelBu
   root.add(chainsaw);
 
   return { root, primaryWeapon, secondaryPower: chainsaw };
+}
+
+/**
+ * Ghostly Spectral Ground Target Reticle shown to The Pale Matron (Nurse) while charging Blink,
+ * visualizing the exact validated landing coordinate (cyan = clear/pierced, crimson = thick wall blocked).
+ */
+export function createBlinkTargetReticle(): {
+  group: THREE.Group;
+  ringMat: THREE.MeshBasicMaterial;
+  coreMat: THREE.MeshBasicMaterial;
+} {
+  const group = new THREE.Group();
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x67e8f9,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xa5f3fc,
+    transparent: true,
+    opacity: 0.32,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+  });
+
+  const outerRing = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.62, 24), ringMat);
+  outerRing.rotation.x = -Math.PI / 2;
+  outerRing.position.y = 0.11;
+  const innerDisc = new THREE.Mesh(new THREE.CircleGeometry(0.42, 20), coreMat);
+  innerDisc.rotation.x = -Math.PI / 2;
+  innerDisc.position.y = 0.105;
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.45, 2.2, 12, 1, true), coreMat);
+  beam.position.y = 1.15;
+
+  group.add(outerRing, innerDisc, beam);
+  group.visible = false;
+  return { group, ringMat, coreMat };
 }
 
 /**

@@ -1901,6 +1901,145 @@ export class SpatialAudio {
     osc.stop(now + 0.46);
   }
 
+  /**
+   * The Pale Matron (Nurse): Eerie rising breathy inhale / ghostly warning whistle while charging Blink
+   */
+  playNurseBlinkCharge(chargeFrac: number, attenuation = 1, worldPos?: AudioVec3 | null): void {
+    if (!this.initialized || !this.ctx || !this.sfxGain || !this.noiseBuffer || this.mixerSettings.muted) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.08, Math.min(1, attenuation));
+    const dest = this.createPanner(this.sfxGain, worldPos, 4.0, 38, 0.9);
+
+    // Filtered rushing breath noise rising in pitch with chargeFrac
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420 + chargeFrac * 920, now);
+    bp.frequency.exponentialRampToValueAtTime(560 + chargeFrac * 1150, now + 0.2);
+    bp.Q.value = 5.5;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime((0.14 + chargeFrac * 0.14) * vol, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(dest);
+    src.start(now, Math.random() * 0.6, 0.23);
+
+    // Haunting hollow spectral whistle overtone
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(540 + chargeFrac * 520, now);
+    osc.frequency.exponentialRampToValueAtTime(620 + chargeFrac * 640, now + 0.2);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime((0.07 + chargeFrac * 0.08) * vol, now + 0.06);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    osc.connect(og);
+    og.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+
+  /**
+   * The Pale Matron (Nurse): Chilling banshee shriek + dimensional whoosh on Blink teleport!
+   */
+  playNurseBlinkWarp(isChain = false, attenuation = 1, worldPos?: AudioVec3 | null): void {
+    if (!this.initialized || !this.ctx || !this.sfxGain || !this.noiseBuffer || this.mixerSettings.muted) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.12, Math.min(1, attenuation));
+    const dest = this.createPanner(this.sfxGain, worldPos, 6.0, 46, 0.78);
+
+    // 1. Banshee dual-formant shriek
+    const base = isChain ? 980 : 820;
+    const osc1 = this.ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(base, now);
+    osc1.frequency.exponentialRampToValueAtTime(base * 1.38, now + 0.11);
+    osc1.frequency.exponentialRampToValueAtTime(base * 0.44, now + 0.56);
+
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = 'triangle';
+    osc2.frequency.setValueAtTime(base * 1.49, now);
+    osc2.frequency.exponentialRampToValueAtTime(base * 0.62, now + 0.54);
+
+    const f1 = this.ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.frequency.setValueAtTime(1450, now);
+    f1.frequency.exponentialRampToValueAtTime(640, now + 0.55);
+    f1.Q.value = 3.2;
+
+    const g1 = this.ctx.createGain();
+    g1.gain.setValueAtTime(0.001, now);
+    g1.gain.linearRampToValueAtTime(0.24 * vol, now + 0.045);
+    g1.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+
+    osc1.connect(f1);
+    osc2.connect(f1);
+    f1.connect(g1);
+    g1.connect(dest);
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 0.6);
+    osc2.stop(now + 0.6);
+
+    // 2. Dimensional air-tear whoosh
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.frequency.setValueAtTime(2200, now);
+    lp.frequency.exponentialRampToValueAtTime(220, now + 0.36);
+    lp.Q.value = 1.6;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.34 * vol, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(dest);
+    src.start(now, 0, 0.4);
+  }
+
+  /**
+   * The Pale Matron (Nurse): Exhausted hollow choking sigh/gasp during post-Blink Fatigue!
+   */
+  playNurseFatigue(attenuation = 1, worldPos?: AudioVec3 | null): void {
+    if (!this.initialized || !this.ctx || !this.sfxGain || !this.noiseBuffer || this.mixerSettings.muted) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.1, Math.min(1, attenuation));
+    const dest = this.createPanner(this.sfxGain, worldPos, 3.0, 26, 1.0);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(680, now);
+    bp.frequency.exponentialRampToValueAtTime(240, now + 0.72);
+    bp.Q.value = 3.8;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24 * vol, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(dest);
+    src.start(now, 0.1, 0.78);
+
+    const groan = this.ctx.createOscillator();
+    groan.type = 'triangle';
+    groan.frequency.setValueAtTime(290, now);
+    groan.frequency.exponentialRampToValueAtTime(145, now + 0.65);
+    const gg = this.ctx.createGain();
+    gg.gain.setValueAtTime(0.09 * vol, now);
+    gg.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+    groan.connect(gg);
+    gg.connect(dest);
+    groan.start(now);
+    groan.stop(now + 0.7);
+  }
+
   private playDistantCreak(): void {
     if (!this.ctx || !this.ambienceGain) return;
     const now = this.ctx.currentTime;

@@ -284,6 +284,15 @@ export function getKillerIcon(id: KillerId | 'random'): string {
         <path d="M23 23h16c3 0 5 1.8 5 4s-2 4-5 4H23v-8z" stroke="currentColor" stroke-width="2.4" fill="currentColor" fill-opacity="0.16"/>
         <path d="M25 21l2 2 2-2 2 2 2-2 2 2 2-2 2 2M25 33l2-2 2 2 2-2 2 2 2-2 2 2 2-2" stroke="#f59e0b" stroke-width="1.8"/>
       `, 'dbd-killer-svg');
+    case 'nurse':
+      // Haunting Bone Saw + Spectral Blink Mist Rings
+      return svg(`
+        <path d="M10 38l9-9 4 4-9 9-4-4z" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="2.2"/>
+        <path d="M19 29L37 11l4 4-18 18-4-4z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="2.3"/>
+        <path d="M24 31l2-1 1 2 2-1 1 2 2-1 1 2 2-1 1 2 2-1" stroke="#dc2626" stroke-width="2.1"/>
+        <circle cx="15" cy="15" r="6" stroke="#67e8f9" stroke-width="2" stroke-dasharray="4 3" opacity="0.9"/>
+        <circle cx="15" cy="15" r="2.2" fill="#a5f3fc"/>
+      `, 'dbd-killer-svg');
     case 'random':
       return svg(`
         <path d="M24 7l15 9v16l-15 9-15-9V16l15-9z" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity="0.12"/>

@@ -4,6 +4,12 @@ import { NavigationGrid } from '../../src/ai/NavigationGrid';
 import { type BotDifficulty, GAME_CONFIG, type GameRole, type KillerId, type MapId, type MovementStance } from '../../src/core/GameConfig';
 import type { BearTrapEntity, ExitGateEntity, GeneratorEntity, HatchSpotEntity, HookEntity, PalletEntity, SkillCheckSnapshot } from '../../src/core/Types';
 import type { CharacterActor } from '../../src/game/CharacterActor';
+import {
+  computeBlinkChargeDistance,
+  computeNurseFatigueDuration,
+  computeValidatedBlinkLanding,
+  NURSE_BLINK_CONFIG,
+} from '../../src/game/NurseBlinkSystem';
 import { SkillCheckSystem } from '../../src/game/SkillCheckSystem';
 import type { TrackingPoint } from '../../src/game/VisualEffects';
 import { ITEM_BY_ID, pickRandomChestItem, type SurvivorItemId } from '../../src/items/ItemsData';
@@ -113,6 +119,7 @@ export class ServerTrialSimulation {
   private genSparkTimer = 0;
   private cloakSmokeTimer = 0;
   private chainsawAudioTimer = 0;
+  private nurseChargeAudioTimer = 0;
 
   // Per-client event queues (enables anti-wallhack scoping & reliable one-shot audio/VFX)
   private clientQueues = new Map<string, NetGameEvent[]>();
@@ -812,6 +819,63 @@ export class ServerTrialSimulation {
     if (actor.hatchetCooldown > 0) actor.hatchetCooldown = Math.max(0, actor.hatchetCooldown - dt);
     if (actor.chainsawBumpTimer > 0) actor.chainsawBumpTimer = Math.max(0, actor.chainsawBumpTimer - dt);
 
+    // Authoritative Server: The Pale Matron (Nurse) Blink travel, Chain Blink window, Fatigue & Charge regen!
+    if (actor.role === 'killer' && actor.killerId === 'nurse') {
+      if (actor.blinkFatigueTimer > 0) {
+        actor.blinkFatigueTimer = Math.max(0, actor.blinkFatigueTimer - dt);
+        if (actor.blinkFatigueTimer <= 0) {
+          actor.blinkUsedCount = 0;
+          actor.blinkSwungInChain = false;
+          actor.blinkChainTimer = 0;
+        }
+      } else if (actor.blinkTraveling) {
+        actor.blinkTravelTimer = Math.max(0, actor.blinkTravelTimer - dt);
+        const rawT = 1 - actor.blinkTravelTimer / Math.max(0.05, actor.blinkTravelDuration);
+        const eased = 1 - Math.pow(1 - Math.min(1, rawT), 2);
+        actor.position.x = actor.blinkStartPos.x + (actor.blinkTargetPos.x - actor.blinkStartPos.x) * eased;
+        actor.position.z = actor.blinkStartPos.z + (actor.blinkTargetPos.z - actor.blinkStartPos.z) * eased;
+        actor.position.y = 0;
+        actor.speed = NURSE_BLINK_CONFIG.BLINK_TRAVEL_SPEED;
+        actor.setAnimState('power_sprint');
+
+        if (actor.blinkTravelTimer <= 0) {
+          actor.position.set(actor.blinkTargetPos.x, 0, actor.blinkTargetPos.z);
+          actor.blinkTraveling = false;
+          actor.blinkUsedCount += 1;
+          actor.blinkChainTimer =
+            actor.blinkUsedCount >= 2 ? 1.25 : NURSE_BLINK_CONFIG.CHAIN_WINDOW_SECONDS;
+          this.emitToAll({
+            type: 'cloak_smoke',
+            x: actor.position.x,
+            y: 1.0,
+            z: actor.position.z,
+            uncloaking: true,
+            count: 14,
+          });
+        }
+      } else if (actor.blinkChainTimer > 0 && !actor.blinkCharging && actor.attackLungeTimer <= 0) {
+        actor.blinkChainTimer = Math.max(0, actor.blinkChainTimer - dt);
+        if (actor.blinkChainTimer <= 0) {
+          const fatDur = computeNurseFatigueDuration(actor.blinkUsedCount, actor.blinkSwungInChain);
+          actor.blinkFatigueDuration = fatDur;
+          actor.blinkFatigueTimer = fatDur;
+          this.emitToAll({
+            type: 'sfx',
+            kind: 'nurse_fatigue',
+            x: actor.position.x,
+            y: 1.5,
+            z: actor.position.z,
+          });
+        }
+      } else if (!actor.blinkCharging && actor.blinkUsedCount === 0 && actor.blinkCharges < actor.blinkMaxCharges) {
+        actor.blinkRechargeTimer += dt;
+        if (actor.blinkRechargeTimer >= NURSE_BLINK_CONFIG.RECHARGE_SECONDS) {
+          actor.blinkRechargeTimer = 0;
+          actor.blinkCharges = Math.min(actor.blinkMaxCharges, actor.blinkCharges + 1);
+        }
+      }
+    }
+
     if (actor.overdriveTimer > 0) {
       actor.overdriveTimer = Math.max(0, actor.overdriveTimer - dt);
       if (actor.overdriveTimer <= 0) {
@@ -862,8 +926,22 @@ export class ServerTrialSimulation {
       if (this.tryResolveKillerMeleeHit(actor)) {
         actor.attackLungeTimer = 0;
         actor.attackCooldownTimer = GAME_CONFIG.ATTACK_HIT_COOLDOWN;
+        if (actor.killerId === 'nurse' && actor.blinkUsedCount > 0) {
+          const fatDur = computeNurseFatigueDuration(actor.blinkUsedCount, true);
+          actor.blinkFatigueDuration = fatDur;
+          actor.blinkFatigueTimer = fatDur;
+          actor.blinkChainTimer = 0;
+          this.emitToAll({ type: 'sfx', kind: 'nurse_fatigue', x: actor.position.x, y: 1.5, z: actor.position.z });
+        }
       } else if (actor.attackLungeTimer <= 0) {
         actor.attackCooldownTimer = GAME_CONFIG.ATTACK_MISS_COOLDOWN;
+        if (actor.killerId === 'nurse' && actor.blinkUsedCount > 0) {
+          const fatDur = computeNurseFatigueDuration(actor.blinkUsedCount, true);
+          actor.blinkFatigueDuration = fatDur;
+          actor.blinkFatigueTimer = fatDur;
+          actor.blinkChainTimer = 0;
+          this.emitToAll({ type: 'sfx', kind: 'nurse_fatigue', x: actor.position.x, y: 1.5, z: actor.position.z });
+        }
       }
     }
   }
@@ -2024,6 +2102,11 @@ export class ServerTrialSimulation {
       killer.hatchetWinding = false;
       killer.hatchetWindup = 0;
       killer.trapPlaceProgress = 0;
+      killer.blinkCharging = false;
+      killer.blinkCharge = 0;
+      killer.blinkTraveling = false;
+      killer.blinkChainTimer = 0;
+      killer.blinkUsedCount = 0;
       killer.setAnimState('stun');
       killer.activeAction = { label: 'มึนงง (Stunned)', progress: 1 - killer.stunTimer / GAME_CONFIG.PALLET_STUN_DURATION };
       return;
@@ -2381,6 +2464,137 @@ export class ServerTrialSimulation {
           killer.chainsawCharge = Math.max(0, killer.chainsawCharge - dt * 1.4);
         }
       }
+
+      // === 5. THE PALE MATRON (NURSE): Authoritative Blink, Landing Validation, Chain Blink & Fatigue! ===
+      if (killer.killerId === 'nurse') {
+        if (killer.blinkTraveling) {
+          killer.activeAction = {
+            label: killer.blinkUsedCount >= 1 ? '⚡ กำลัง Chain Blink ทะลุสิ่งกีดขวาง!' : '🩺 กำลังวาร์ปทะลุสิ่งกีดขวาง (Blink)...',
+            progress: 1,
+          };
+          return;
+        }
+
+        if (killer.blinkFatigueTimer > 0) {
+          powerSpeedOverride = NURSE_BLINK_CONFIG.FATIGUE_MOVE_SPEED;
+          powerBlocksAttack = true;
+          killer.activeAction = {
+            label: `😮‍💨 อาการเหนื่อยหอบ (Fatigue • ${killer.blinkFatigueTimer.toFixed(1)}s)`,
+            progress: 1 - killer.blinkFatigueTimer / Math.max(0.5, killer.blinkFatigueDuration),
+          };
+        } else {
+          const isChain = killer.blinkUsedCount > 0;
+          const canCharge =
+            killer.blinkCharges > 0 &&
+            killer.attackCooldownTimer <= 0 &&
+            killer.attackLungeTimer <= 0 &&
+            (!isChain || killer.blinkChainTimer > 0 || killer.blinkCharging);
+
+          if (intent.useItem && canCharge) {
+            const maxChargeSec = isChain
+              ? NURSE_BLINK_CONFIG.CHAIN_CHARGE_MAX_SEC
+              : NURSE_BLINK_CONFIG.FIRST_CHARGE_MAX_SEC;
+            killer.blinkCharging = true;
+            killer.blinkChargeHoldTime += dt;
+            killer.blinkCharge = Math.min(1, killer.blinkCharge + dt / maxChargeSec);
+            powerSpeedOverride = NURSE_BLINK_CONFIG.CHARGE_MOVE_SPEED;
+            powerBlocksAttack = true;
+
+            this.nurseChargeAudioTimer -= dt;
+            if (this.nurseChargeAudioTimer <= 0) {
+              this.nurseChargeAudioTimer = 0.22;
+              this.emitToAll({
+                type: 'sfx',
+                kind: 'nurse_charge',
+                x: killer.position.x,
+                y: 1.5,
+                z: killer.position.z,
+                num: killer.blinkCharge,
+              });
+            }
+
+            const desiredDist = computeBlinkChargeDistance(killer.blinkCharge, isChain);
+            killer.activeAction = {
+              label: isChain
+                ? `⚡ ชาร์จ Chain Blink #2 (${desiredDist.toFixed(1)}m)`
+                : `🩺 ชาร์จวาร์ป Blink (${desiredDist.toFixed(1)}m)`,
+              progress: killer.blinkCharge,
+            };
+          } else if (killer.blinkCharging) {
+            killer.blinkCharging = false;
+            const aimYaw = isHuman
+              ? killer.yaw + Math.PI
+              : Math.hypot(intent.moveX, intent.moveZ) > 0.05
+                ? Math.atan2(intent.moveX, intent.moveZ)
+                : killer.facingYaw;
+            const aimX = Math.sin(aimYaw);
+            const aimZ = Math.cos(aimYaw);
+            const desiredDist = computeBlinkChargeDistance(killer.blinkCharge, isChain);
+            const maxDist = isChain
+              ? NURSE_BLINK_CONFIG.CHAIN_BLINK_MAX_DIST
+              : NURSE_BLINK_CONFIG.FIRST_BLINK_MAX_DIST;
+            const landing = computeValidatedBlinkLanding(
+              killer.position.x,
+              killer.position.z,
+              aimX,
+              aimZ,
+              desiredDist,
+              maxDist,
+              this.collision,
+            );
+            killer.blinkCharge = 0;
+            killer.blinkChargeHoldTime = 0;
+
+            if (landing.valid) {
+              killer.blinkCharges = Math.max(0, killer.blinkCharges - 1);
+              killer.blinkRechargeTimer = 0;
+              killer.blinkChainTimer = 0;
+              killer.blinkStartPos.copy(killer.position);
+              killer.blinkTargetPos.set(landing.x, 0, landing.z);
+              killer.blinkTravelDuration = Math.max(
+                NURSE_BLINK_CONFIG.BLINK_TRAVEL_MIN_SEC,
+                Math.min(NURSE_BLINK_CONFIG.BLINK_TRAVEL_MAX_SEC, landing.actualDist / NURSE_BLINK_CONFIG.BLINK_TRAVEL_SPEED),
+              );
+              killer.blinkTravelTimer = killer.blinkTravelDuration;
+              killer.blinkTraveling = true;
+              killer.facingYaw = aimYaw;
+
+              this.emitToAll({
+                type: 'cloak_smoke',
+                x: killer.position.x,
+                y: 1.0,
+                z: killer.position.z,
+                uncloaking: false,
+                count: 14,
+              });
+              this.emitToAll({
+                type: 'sfx',
+                kind: 'nurse_blink',
+                x: killer.position.x,
+                y: 1.5,
+                z: killer.position.z,
+                flag: isChain,
+              });
+              if (landing.piercedObstacle) {
+                this.awardBP(killer, 'deviousness', 120, 'Blink ทะลุสิ่งกีดขวาง');
+              }
+              return;
+            } else {
+              this.emitToastTo(killer, '⚠️ ชาร์จระยะไม่พอทะลุกำแพงหนา — ลองชาร์จนานขึ้น!', 2.0);
+            }
+          } else if (killer.blinkChainTimer > 0) {
+            powerSpeedOverride = NURSE_BLINK_CONFIG.CHAIN_MOVE_SPEED;
+            const maxWin = killer.blinkUsedCount >= 2 ? 1.25 : NURSE_BLINK_CONFIG.CHAIN_WINDOW_SECONDS;
+            killer.activeAction = {
+              label:
+                killer.blinkCharges > 0
+                  ? `⚡ หน้าต่าง Chain Blink (${killer.blinkChainTimer.toFixed(1)}s) — คลิกขวา: วาร์ปซ้ำ • คลิกซ้าย: ฟัน!`
+                  : `🗡️ หน้าต่างฟันหลังวาร์ป (${killer.blinkChainTimer.toFixed(1)}s) — คลิกซ้ายโจมตี!`,
+              progress: Math.max(0, Math.min(1, killer.blinkChainTimer / maxWin)),
+            };
+          }
+        }
+      }
     }
 
     // Killer Bot window vault & context interact
@@ -2402,6 +2616,10 @@ export class ServerTrialSimulation {
         killer.facingYaw = Math.atan2(intent.moveX, intent.moveZ);
       } else if (isHuman) {
         killer.facingYaw = killer.yaw + Math.PI;
+      }
+      if (killer.killerId === 'nurse' && killer.blinkChainTimer > 0) {
+        killer.blinkSwungInChain = true;
+        killer.blinkChainTimer = 0;
       }
       killer.attackLungeTimer = GAME_CONFIG.ATTACK_LUNGE_DURATION;
       killer.setAnimState('attack');
@@ -2436,28 +2654,36 @@ export class ServerTrialSimulation {
       killer.position.z += intent.moveZ * speed * dt;
       this.collision.resolveMovement(killer.position, GAME_CONFIG.KILLER_RADIUS, GAME_CONFIG.KILLER_HEIGHT);
 
-      killer.footstepAccum += dt;
-      if (killer.footstepAccum >= 0.5) {
-        killer.footstepAccum = 0;
-        this.emitToAll({
-          type: 'sfx',
-          kind: 'footstep',
-          x: killer.position.x,
-          y: 0.1,
-          z: killer.position.z,
-          flag: true,
-          flag2: false,
-          str: 'killer',
-          sourceActorId: killer.id,
-        });
+      if (killer.killerId !== 'nurse') {
+        killer.footstepAccum += dt;
+        if (killer.footstepAccum >= 0.5) {
+          killer.footstepAccum = 0;
+          this.emitToAll({
+            type: 'sfx',
+            kind: 'footstep',
+            x: killer.position.x,
+            y: 0.1,
+            z: killer.position.z,
+            flag: true,
+            flag2: false,
+            str: 'killer',
+            sourceActorId: killer.id,
+          });
+        }
       }
     }
 
     if (killer.attackLungeTimer > 0) killer.setAnimState('attack');
     else if (killer.carryingSurvivorId) killer.setAnimState('carry');
-    else if (killer.cloakChannelTarget !== null || killer.hatchetWinding || killer.chainsawCharge > 0.05) {
+    else if (killer.blinkFatigueTimer > 0) killer.setAnimState('stun');
+    else if (
+      killer.cloakChannelTarget !== null ||
+      killer.hatchetWinding ||
+      killer.chainsawCharge > 0.05 ||
+      killer.blinkCharging
+    ) {
       killer.setAnimState('power_charge');
-    } else if (killer.uncloakBoostTimer > 0 && isMoving) {
+    } else if ((killer.uncloakBoostTimer > 0 && isMoving) || killer.blinkTraveling) {
       killer.setAnimState('power_sprint');
     } else killer.setAnimState(isMoving ? 'walk' : 'idle');
   }

@@ -168,7 +168,7 @@ export function loadSavedLoadout(): PlayerLoadout {
       };
     }
     const parsed = JSON.parse(raw) as Partial<PlayerLoadout>;
-    const validKillers: KillerId[] = ['trapper', 'wraith', 'huntress', 'hillbilly'];
+    const validKillers: KillerId[] = ['trapper', 'wraith', 'huntress', 'hillbilly', 'nurse'];
     const killerId =
       parsed.killerId && validKillers.includes(parsed.killerId)
         ? parsed.killerId

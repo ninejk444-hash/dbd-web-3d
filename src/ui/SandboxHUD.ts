@@ -347,7 +347,7 @@ export class SandboxHUD {
                     ${KILLERS_LIST.map(
                       (k) => `<button class="toggle-pill ${k.id === 'trapper' ? 'active' : ''}" data-killer="${k.id}" title="${k.nameEn} — ${k.powerNameTh}">${getKillerIcon(k.id)}<span>${k.nameEn.replace('The ', '')}</span></button>`,
                     ).join('')}
-                    <button class="toggle-pill" data-killer="random" title="สุ่ม Killer ทั้ง 4 ตัว">${getKillerIcon('random')}<span>สุ่ม</span></button>
+                    <button class="toggle-pill" data-killer="random" title="สุ่ม Killer ทั้ง 5 ตัว">${getKillerIcon('random')}<span>สุ่ม</span></button>
                   </div>
                 </div>
                 <div class="drawer-row killer-pick-row">

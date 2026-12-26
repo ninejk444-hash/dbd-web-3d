@@ -183,6 +183,14 @@ export interface NetActorState {
   overdriveCharge: number;
   overdriveTimer: number;
   chainsawBumpTimer: number;
+  blinkCharges?: number;
+  blinkMaxCharges?: number;
+  blinkCharge?: number;
+  blinkCharging?: boolean;
+  blinkTraveling?: boolean;
+  blinkChainTimer?: number;
+  blinkFatigueTimer?: number;
+  blinkUsedCount?: number;
 }
 
 export interface NetWorldSnapshot {
@@ -269,6 +277,9 @@ export type NetSfxKind =
   | 'chainsaw_pulse'
   | 'chainsaw_bump'
   | 'overdrive'
+  | 'nurse_charge'
+  | 'nurse_blink'
+  | 'nurse_fatigue'
   | 'explosion'
   | 'entity_roar'
   | 'hook_impale'
