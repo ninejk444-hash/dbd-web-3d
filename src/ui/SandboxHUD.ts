@@ -964,6 +964,10 @@ export class SandboxHUD {
     this.perfEl.classList.toggle('hidden', !show);
   }
 
+  setMaxFps(limit: number): void {
+    this.backdropAnimator.setMaxFps(limit);
+  }
+
   setVisualHeartbeat(enabled: boolean): void {
     this.visualHeartbeatEnabled = enabled;
     if (!enabled) {

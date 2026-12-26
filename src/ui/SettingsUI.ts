@@ -3,6 +3,7 @@ import {
   type GraphicsPreset,
   KEY_ACTION_META,
   type KeyAction,
+  type MaxFpsLimit,
   type ParticleDensity,
   type SettingsManager,
   type ShadowQuality,
@@ -320,6 +321,26 @@ export class SettingsUI {
               .join('')}
           </div>
         </div>
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">จำกัดเฟรมเรตสูงสุด (Max FPS Limit)</div>
+            <div class="set-desc">จำกัด FPS สูงสุดไว้ที่ 120 FPS (รองรับจอ 120Hz+ เต็มที่ และช่วยลดภาระการ์ดจอบนจอ 144Hz–240Hz)</div>
+          </div>
+          <div class="set-control pill-toggle-group">
+            ${(
+              [
+                [30, '30 FPS'],
+                [60, '60 FPS'],
+                [120, '120 FPS (สูงสุด)'],
+              ] as const
+            )
+              .map(
+                ([fps, label]) =>
+                  `<button class="toggle-pill ${s.maxFps === fps ? 'active' : ''}" data-maxfps="${fps}">${label}</button>`,
+              )
+              .join('')}
+          </div>
+        </div>
       </div>
     `;
 
@@ -492,6 +513,15 @@ export class SettingsUI {
     this.cardEl.querySelectorAll<HTMLButtonElement>('[data-particles]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.manager.update({ particleDensity: btn.dataset.particles as ParticleDensity });
+        this.render();
+      });
+    });
+
+    this.cardEl.querySelectorAll<HTMLButtonElement>('[data-maxfps]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = Number(btn.dataset.maxfps);
+        const clamped: MaxFpsLimit = val === 30 ? 30 : val === 60 ? 60 : 120;
+        this.manager.update({ maxFps: clamped });
         this.render();
       });
     });

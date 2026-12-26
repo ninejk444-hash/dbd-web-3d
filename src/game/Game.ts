@@ -3,7 +3,7 @@ import { SpatialAudio } from '../audio/SpatialAudio';
 import { EventBus } from '../core/EventBus';
 import { GAME_CONFIG, type GameMode, type GameRole, type TrialSettings } from '../core/GameConfig';
 import { InputManager } from '../core/InputManager';
-import { type GameSettings, SettingsManager } from '../core/SettingsManager';
+import { type GameSettings, type MaxFpsLimit, SettingsManager } from '../core/SettingsManager';
 import type { PalletEntity, WorldInteractable } from '../core/Types';
 import { CharacterAssetManager } from '../engine/CharacterAssetManager';
 import { RenderEngine } from '../engine/RenderEngine';
@@ -66,6 +66,8 @@ export class Game {
   private auraEnabled = false;
   private rafId = 0;
   private lastTime = 0;
+  private lastRenderStamp = 0;
+  private maxFps: MaxFpsLimit = 120;
   private elapsed = 0;
   private fpsFrames = 0;
   private fpsTimer = 0;
@@ -370,6 +372,9 @@ export class Game {
     this.hud.setVisualHeartbeat(s.visualHeartbeat);
     this.hud.setMutedUI(s.muted);
     this.hud.applyKeybindings(s.keybindings);
+    this.maxFps = s.maxFps;
+    this.lastRenderStamp = 0;
+    this.hud.setMaxFps(s.maxFps);
   }
 
   private async runBootLoadingSequence(): Promise<void> {
@@ -1016,6 +1021,18 @@ export class Game {
   private loop = (now: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
 
+    // Frame-rate cap (default max 120 FPS, jitter-tolerant so native 120Hz displays never halve to 60 FPS)
+    const frameIntervalMs = 1000 / this.maxFps;
+    if (this.lastRenderStamp > 0) {
+      const sinceLastMs = now - this.lastRenderStamp;
+      if (sinceLastMs < frameIntervalMs - 0.75) {
+        return;
+      }
+      this.lastRenderStamp = now - Math.min(sinceLastMs % frameIntervalMs, frameIntervalMs * 0.5);
+    } else {
+      this.lastRenderStamp = now;
+    }
+
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.elapsed += dt;
@@ -1023,7 +1040,7 @@ export class Game {
     this.fpsFrames++;
     this.fpsTimer += dt;
     if (this.fpsTimer >= 0.4) {
-      this.currentFps = Math.round(this.fpsFrames / this.fpsTimer);
+      this.currentFps = Math.min(this.maxFps, Math.round(this.fpsFrames / this.fpsTimer));
       this.fpsFrames = 0;
       this.fpsTimer = 0;
     }

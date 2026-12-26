@@ -72,6 +72,8 @@ export class CampfireBackdropAnimator {
   private active = true;
   private rafId = 0;
   private lastNow = 0;
+  private lastRenderStamp = 0;
+  private maxFps = 120;
   private elapsed = 0;
   private width = 1280;
   private height = 720;
@@ -135,6 +137,11 @@ export class CampfireBackdropAnimator {
     this.canvas.height = Math.round(h * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
+
+  setMaxFps(limit: number): void {
+    this.maxFps = Math.max(30, Math.min(120, Math.round(limit)));
+    this.lastRenderStamp = 0;
+  }
 
   setActive(active: boolean): void {
     if (this.active === active) return;
@@ -296,6 +303,17 @@ export class CampfireBackdropAnimator {
       return;
     }
     this.rafId = requestAnimationFrame(this.loop);
+
+    const frameIntervalMs = 1000 / this.maxFps;
+    if (this.lastRenderStamp > 0) {
+      const sinceLastMs = now - this.lastRenderStamp;
+      if (sinceLastMs < frameIntervalMs - 0.75) {
+        return;
+      }
+      this.lastRenderStamp = now - Math.min(sinceLastMs % frameIntervalMs, frameIntervalMs * 0.5);
+    } else {
+      this.lastRenderStamp = now;
+    }
 
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastNow) / 1000));
     this.lastNow = now;

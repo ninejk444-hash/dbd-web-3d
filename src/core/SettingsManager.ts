@@ -2,6 +2,7 @@ export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
 export type ParticleDensity = 'low' | 'medium' | 'high';
 export type CrouchMode = 'toggle' | 'hold';
+export type MaxFpsLimit = 30 | 60 | 120;
 
 export type KeyAction =
   | 'moveForward'
@@ -43,6 +44,7 @@ export interface GameSettings {
   shadowQuality: ShadowQuality;
   postProcessing: boolean;
   particleDensity: ParticleDensity;
+  maxFps: MaxFpsLimit;
 
   // Customizable Keybindings
   keybindings: KeyBindings;
@@ -104,6 +106,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   shadowQuality: 'high',
   postProcessing: true,
   particleDensity: 'high',
+  maxFps: 120,
   keybindings: { ...DEFAULT_KEYBINDINGS },
 };
 
@@ -301,6 +304,10 @@ export class SettingsManager {
           parsed.particleDensity === 'high'
             ? parsed.particleDensity
             : DEFAULT_SETTINGS.particleDensity,
+        maxFps:
+          parsed.maxFps === 30 || parsed.maxFps === 60 || parsed.maxFps === 120
+            ? parsed.maxFps
+            : DEFAULT_SETTINGS.maxFps,
         keybindings: (() => {
           const merged = { ...DEFAULT_KEYBINDINGS };
           if (parsed.keybindings && typeof parsed.keybindings === 'object') {
