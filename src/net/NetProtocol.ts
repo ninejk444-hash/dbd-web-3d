@@ -147,6 +147,8 @@ export interface NetActorState {
   carryingSurvivorId?: string | null;
   hookedOnId?: string | null;
   insideLockerId?: string | null;
+  lockerAfkCrows?: number;
+  lockerAction?: 'none' | 'entering' | 'exiting' | 'grabbed';
   trappedInId?: string | null;
   // Combat, Chase & Action timers
   hitSpeedBoostTimer?: number;
@@ -162,6 +164,7 @@ export interface NetActorState {
     | 'hook'
     | 'unhook'
     | 'locker'
+    | 'locker_grab'
     | 'reload_hatchets'
     | 'pickup_trap'
     | 'grab_trapped';
@@ -240,7 +243,15 @@ export interface NetWorldSnapshot {
     sabotageTimer: number;
   }>;
   exitGates: Array<{ id: string; state: 'unpowered' | 'powered' | 'open'; progress: number }>;
-  lockers: Array<{ id: string; state: 'empty' | 'occupied'; occupantId: string | null; doorAnimTimer: number }>;
+  lockers: Array<{
+    id: string;
+    state: 'empty' | 'occupied';
+    occupantId: string | null;
+    doorAnimTimer: number;
+    doorAnimDuration?: number;
+    doorAnimMode?: 'none' | 'slow' | 'fast' | 'killer_search' | 'killer_grab' | 'rattle';
+    crowCount?: number;
+  }>;
   chests: Array<{ id: string; state: 'closed' | 'opened'; searchProgress: number }>;
   bearTraps: Array<{
     id: string;
@@ -297,7 +308,10 @@ export type NetSfxKind =
   | 'entity_stab'
   | 'hook_strain'
   | 'skillcheck_warn'
-  | 'skillcheck_result';
+  | 'skillcheck_result'
+  | 'locker_door'
+  | 'stillness_crow'
+  | 'muffled_breath';
 
 export type NetGameEvent =
   | {

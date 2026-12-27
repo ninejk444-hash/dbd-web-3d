@@ -15,6 +15,7 @@ import {
 import { ITEM_BY_ID, type SurvivorItemId } from '../items/ItemsData';
 import { powerCooldownBlocksInteract, type PowerCooldownKind } from '../killers/KillerPowerConfig';
 import type { AnyPerkId } from '../perks/PerksData';
+import type { LockerTransitionState } from './LockerSystem';
 
 export interface VaultMotion {
   startPos: THREE.Vector3;
@@ -134,6 +135,12 @@ export class CharacterActor {
   public carryingSurvivorId: string | null = null;
   public hookedOnId: string | null = null;
   public insideLockerId: string | null = null;
+  public lockerTransition: LockerTransitionState | null = null;
+  public lockerAction: 'none' | 'entering' | 'exiting' | 'grabbed' = 'none';
+  public lockerAfkTimer = 0;
+  public lockerCrowCount: 0 | 1 | 2 | 3 = 0;
+  public lockerCrowNoiseTimer = 0;
+  public lockerBreathTimer = 0;
 
   // Combat, Chase & Action timers
   public hitSpeedBoostTimer = 0;
@@ -151,6 +158,7 @@ export class CharacterActor {
     | 'hook'
     | 'unhook'
     | 'locker'
+    | 'locker_grab'
     | 'reload_hatchets'
     | 'pickup_trap'
     | 'grab_trapped' = 'none';
@@ -522,9 +530,14 @@ export class CharacterActor {
 
     const effectiveAnim: DBDAnimState = this.palletDropAnimTimer > 0 ? 'pallet_drop' : this.activeAnim;
 
+    const hiddenClosedInLocker =
+      Boolean(this.insideLockerId) &&
+      !this.lockerTransition &&
+      this.lockerAction === 'none';
+
     const visible =
       this.isPlayableOnMap() &&
-      !this.insideLockerId &&
+      !hiddenClosedInLocker &&
       !hideBodyForFirstPerson;
 
     this.rootGroup.visible = visible;

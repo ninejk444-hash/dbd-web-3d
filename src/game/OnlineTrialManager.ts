@@ -49,6 +49,7 @@ import type { BuiltMap } from '../world/MapBuilder';
 import { lookupZoneName } from '../world/MapLayoutData';
 import { CameraFeelController } from './CameraFeelController';
 import { CharacterActor } from './CharacterActor';
+import { updateLockerVisuals } from './LockerSystem';
 import {
   computeBlinkChargeDistance,
   computeValidatedBlinkLanding,
@@ -610,6 +611,9 @@ export class OnlineTrialManager {
       l.state = ls.state;
       l.occupantId = ls.occupantId;
       l.doorAnimTimer = ls.doorAnimTimer;
+      if (ls.doorAnimDuration !== undefined) l.doorAnimDuration = ls.doorAnimDuration;
+      if (ls.doorAnimMode !== undefined) l.doorAnimMode = ls.doorAnimMode;
+      if (ls.crowCount !== undefined) l.crowCount = ls.crowCount;
     }
 
     for (const cs of snap.chests) {
@@ -751,6 +755,8 @@ export class OnlineTrialManager {
     actor.carryingSurvivorId = s.carryingSurvivorId ?? null;
     actor.hookedOnId = s.hookedOnId ?? null;
     actor.insideLockerId = s.insideLockerId ?? null;
+    actor.lockerCrowCount = (Math.max(0, Math.min(3, s.lockerAfkCrows ?? 0)) as 0 | 1 | 2 | 3);
+    actor.lockerAction = s.lockerAction ?? 'none';
     actor.trappedInId = s.trappedInId ?? null;
     actor.hitSpeedBoostTimer = s.hitSpeedBoostTimer ?? 0;
     const attackLunge = s.attackLungeTimer ?? 0;
@@ -1011,6 +1017,19 @@ export class OnlineTrialManager {
         break;
       case 'skillcheck_result':
         this.audio.playSkillCheckResult((ev.str as 'great' | 'good' | 'miss') ?? 'good');
+        break;
+      case 'locker_door': {
+        const mode = (ev.str as 'slow' | 'fast' | 'killer_open' | 'rattle') ?? 'fast';
+        this.audio.playLockerDoor(mode, pos);
+        break;
+      }
+      case 'stillness_crow':
+        this.audio.playStillnessCrow(ev.num ?? 1, pos);
+        break;
+      case 'muffled_breath':
+        if (dist <= 5.5 || isSelf) {
+          this.audio.playMuffledBreath(isSelf ? 0.55 : Math.max(0.18, 1 - dist / 5.5), pos);
+        }
         break;
     }
   }
@@ -1482,17 +1501,9 @@ export class OnlineTrialManager {
       }
     }
 
-    // Locker doors
+    // Locker hinged doors & overhead AFK Stillness Crows
     for (const lock of this.map.lockers) {
-      if (lock.doorAnimTimer && lock.doorAnimTimer > 0) {
-        lock.doorAnimTimer = Math.max(0, lock.doorAnimTimer - dt);
-        const swing = Math.sin((lock.doorAnimTimer / 0.65) * Math.PI) * 1.1;
-        lock.leftDoor.rotation.y = -swing;
-        lock.rightDoor.rotation.y = swing;
-      } else {
-        lock.leftDoor.rotation.y = 0;
-        lock.rightDoor.rotation.y = 0;
-      }
+      updateLockerVisuals(lock, dt, this.animClock);
     }
 
     // Chest lids
@@ -1548,12 +1559,14 @@ export class OnlineTrialManager {
   private updateAuras(): void {
     const isKiller = this.startPayload.localRole === 'killer';
     const localSurv = !isKiller ? this.localActor : null;
-    const mapActive = Boolean(localSurv?.mapChanneling);
-    const keyActive = Boolean(localSurv?.keyChanneling);
-    const hasWOO = Boolean(localSurv?.hasPerk('windows_of_opportunity'));
-    const hasBond = Boolean(localSurv?.hasPerk('bond'));
+    const localBlindInLocker = Boolean(localSurv?.insideLockerId) && !this.auraDebugOverride;
+    const mapActive = !localBlindInLocker && Boolean(localSurv?.mapChanneling);
+    const keyActive = !localBlindInLocker && Boolean(localSurv?.keyChanneling);
+    const hasWOO = !localBlindInLocker && Boolean(localSurv?.hasPerk('windows_of_opportunity'));
+    const hasBond = !localBlindInLocker && Boolean(localSurv?.hasPerk('bond'));
     const hookedSurvs = this.survivors.filter((s) => s.health === 'hooked');
     const kindredActive =
+      !localBlindInLocker &&
       hookedSurvs.length > 0 &&
       (Boolean(localSurv?.hasPerk('kindred')) || hookedSurvs.some((s) => s.hasPerk('kindred')));
     const gatesPowered = Boolean(this.lastSnap?.gatesPowered);
@@ -1573,7 +1586,7 @@ export class OnlineTrialManager {
     }
 
     for (const gate of this.map.exitGates) {
-      if (gate.auraMesh) gate.auraMesh.visible = this.auraDebugOverride || gatesPowered || mapActive;
+      if (gate.auraMesh) gate.auraMesh.visible = this.auraDebugOverride || (!localBlindInLocker && (gatesPowered || mapActive));
     }
 
     const wooTier = this.progression.getPerkTier('windows_of_opportunity');
@@ -1621,10 +1634,12 @@ export class OnlineTrialManager {
 
     for (const s of this.survivors) {
       if (isKiller) {
-        const revealed = s.trappedInId !== null || (bbqActive && bbqSet.has(s.id)) || (bitterActive && bitterSet.has(s.id));
+        const revealed =
+          !s.insideLockerId &&
+          (s.trappedInId !== null || (bbqActive && bbqSet.has(s.id)) || (bitterActive && bitterSet.has(s.id)));
         s.setAuraVisible(revealed && s.isPlayableOnMap(), 0xff2820);
       } else {
-        if (s.id === this.localActor.id || !s.isPlayableOnMap()) {
+        if (s.id === this.localActor.id || !s.isPlayableOnMap() || localBlindInLocker) {
           s.setAuraVisible(false);
           continue;
         }
@@ -1669,7 +1684,18 @@ export class OnlineTrialManager {
       if (alive.length > 0) focusActor = alive[this.spectateIndex % alive.length];
     }
 
-    this.camFeel.updateSurvivorTPS(dt, this.animClock, this.camera, this.collision, this.localActor, focusActor);
+    const localLocker = this.localActor.insideLockerId
+      ? (this.lockerById.get(this.localActor.insideLockerId) ?? null)
+      : null;
+    this.camFeel.updateSurvivorTPS(
+      dt,
+      this.animClock,
+      this.camera,
+      this.collision,
+      this.localActor,
+      focusActor,
+      localLocker,
+    );
   }
 
   private getFocusSurvivor(): CharacterActor | null {
@@ -1805,6 +1831,8 @@ export class OnlineTrialManager {
       playerSpeed: this.localActor.speed,
       playerHealth: this.localActor.health,
       playerInChase: this.localActor.inChase,
+      playerInLocker: Boolean(this.localActor.insideLockerId),
+      playerLockerCrows: this.localActor.lockerCrowCount,
       bloodlustTier: this.killer.bloodlustTier,
       terrorIntensity,
       lullabyIntensity,

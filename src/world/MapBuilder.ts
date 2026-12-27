@@ -467,7 +467,7 @@ export class MapBuilder {
 
     // Lockers
     for (const l of layout.lockers) {
-      const { group, leftDoor, rightDoor, auraMesh } = createLockerModel();
+      const { group, leftDoor, rightDoor, crowsGroup, auraMesh } = createLockerModel();
       group.position.set(l.cx, 0, l.cz);
       group.rotation.y = l.rotY;
       root.add(group);
@@ -490,7 +490,12 @@ export class MapBuilder {
         zoneName: this.getZoneName(l.cx, l.cz),
         leftDoor,
         rightDoor,
+        crowsGroup,
         frontNormal,
+        doorAnimTimer: 0,
+        doorAnimDuration: 0.65,
+        doorAnimMode: 'none',
+        crowCount: 0,
       });
     }
 

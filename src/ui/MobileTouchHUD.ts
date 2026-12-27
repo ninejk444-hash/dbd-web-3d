@@ -711,17 +711,21 @@ export class MobileTouchHUD {
     this.secondaryBtn.classList.toggle('highlighted', secHighlight);
     this.secondaryLabelEl.textContent = /ดิ้น/.test(prompt)
       ? 'ดิ้นหนี!'
-      : /แผ่นไม้|Pallet/.test(prompt)
-        ? 'ทิ้งไม้'
-        : /หน้าต่าง/.test(prompt)
-          ? 'ข้าม'
-          : /ตู้|Locker/.test(prompt)
-            ? 'ตู้'
-            : /Hatch/.test(prompt)
-              ? 'Hatch'
-              : isKiller
-                ? 'ข้าม/ตู้'
-                : 'ข้าม/ไม้';
+      : /กำลังซ่อน.*ตู้|ออกจากตู้/.test(prompt)
+        ? 'ออกตู้'
+        : /แผ่นไม้|Pallet/.test(prompt)
+          ? 'ทิ้งไม้'
+          : /หน้าต่าง/.test(prompt)
+            ? 'ข้าม'
+            : /ตู้|Locker/.test(prompt)
+              ? isKiller
+                ? 'ตรวจตู้'
+                : 'ซ่อนตู้'
+              : /Hatch/.test(prompt)
+                ? 'Hatch'
+                : isKiller
+                  ? 'ข้าม/ตู้'
+                  : 'ข้าม/ไม้';
 
     // 6. Power / Item Button
     if (isKiller) {

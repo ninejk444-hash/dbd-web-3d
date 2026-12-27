@@ -117,6 +117,7 @@ export class SandboxHUD {
   private injuryOverlayEl!: HTMLElement;
   private entityOverlayEl!: HTMLElement;
   private blindOverlayEl!: HTMLElement;
+  private lockerOverlayEl!: HTMLElement;
   private visualHeartEl!: HTMLElement;
   private vhHeartWrapEl!: HTMLElement;
   private vhGlowEl!: HTMLElement;
@@ -220,6 +221,7 @@ export class SandboxHUD {
       <div id="dbd-injury-vignette" class="dbd-injury-vignette"></div>
       <div id="dbd-entity-vignette" class="dbd-entity-vignette"></div>
       <div id="dbd-blind-overlay" class="dbd-blind-overlay"></div>
+      <div id="dbd-locker-vignette" class="dbd-locker-vignette" aria-hidden="true"></div>
 
       <!-- VISUAL TERROR RADIUS (ANATOMICAL BEATING HEART ON SURVIVOR CHEST) -->
       <div id="dbd-visual-heart" class="dbd-visual-heart hidden" aria-hidden="true">
@@ -676,6 +678,7 @@ export class SandboxHUD {
     this.injuryOverlayEl = this.root.querySelector('#dbd-injury-vignette')!;
     this.entityOverlayEl = this.root.querySelector('#dbd-entity-vignette')!;
     this.blindOverlayEl = this.root.querySelector('#dbd-blind-overlay')!;
+    this.lockerOverlayEl = this.root.querySelector('#dbd-locker-vignette')!;
     this.visualHeartEl = this.root.querySelector('#dbd-visual-heart')!;
     this.vhHeartWrapEl = this.root.querySelector('#vh-heart-wrap')!;
     this.vhGlowEl = this.root.querySelector('#vh-glow')!;
@@ -897,6 +900,7 @@ export class SandboxHUD {
       this.injuryOverlayEl.classList.remove('dying-pulse');
       this.entityOverlayEl.style.opacity = '0';
       this.blindOverlayEl.style.opacity = '0';
+      this.lockerOverlayEl.classList.remove('active', 'danger');
       this.visualHeartEl.classList.add('hidden');
     }
   }
@@ -1346,6 +1350,9 @@ export class SandboxHUD {
     }
     this.renderVisualHeartbeat(snap);
     this.blindOverlayEl.style.opacity = `${snap.killerBlindedAlpha.toFixed(2)}`;
+    const inLocker = isSurvivor && snap.playerInLocker;
+    this.lockerOverlayEl.classList.toggle('active', inLocker);
+    this.lockerOverlayEl.classList.toggle('danger', inLocker && (snap.terrorIntensity > 0.45 || snap.playerLockerCrows >= 2));
 
     const isDying = isSurvivor && snap.playerHealth === 'dying';
     const isHooked = isSurvivor && snap.playerHealth === 'hooked';
@@ -1404,6 +1411,7 @@ export class SandboxHUD {
     const showHeart =
       this.visualHeartbeatEnabled &&
       snap.playerRole === 'survivor' &&
+      !snap.playerInLocker &&
       !snap.summary &&
       chest !== null &&
       chest.visible &&
@@ -1517,6 +1525,12 @@ export class SandboxHUD {
 
   private renderStatusEffects(snap: TrialHudSnapshot): void {
     const badges: string[] = [];
+    if (snap.playerInLocker && snap.playerRole === 'survivor') {
+      badges.push(`<span class="pill status-blindness"><span>👁️</span><span>BLINDNESS (ในตู้ Locker)</span></span>`);
+      if (snap.playerLockerCrows > 0) {
+        badges.push(`<span class="pill status-crows"><span>🐦</span><span>อีกา AFK (${snap.playerLockerCrows}/3)</span></span>`);
+      }
+    }
     if (snap.enduranceActive) {
       badges.push(`<span class="pill status-endurance">${getStatusEffectIcon('endurance')}<span>ENDURANCE</span></span>`);
     }

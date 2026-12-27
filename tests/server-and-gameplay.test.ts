@@ -1198,3 +1198,157 @@ test('Online Netcode Stability: Delta Snapshots, Slim Payloads, TCP Backpressure
 
   rm.dispose();
 });
+
+test('Authentic DBD Locker System: Slow vs Fast Enter/Exit, Occupied Rattle, AFK Crows, 1.5s Empty Search & 1.45s Grab', () => {
+  const sim = makeSim({ killerId: 'trapper' });
+  const surv = sim.survivors[0];
+  const ally = sim.survivors[1];
+  const killer = sim.killer;
+  const lockers = (sim as unknown as {
+    map: {
+      lockers: Array<{
+        id: string;
+        position: THREE.Vector3;
+        frontNormal: THREE.Vector3;
+        state: 'empty' | 'occupied';
+        occupantId: string | null;
+        doorAnimMode?: string;
+        crowCount?: number;
+      }>;
+    };
+  }).map.lockers;
+  const lock = lockers[0];
+
+  // Keep Killer far away during entry/crow tests
+  killer.position.set(lock.position.x + 35, 0, lock.position.z + 35);
+
+  // 1. Entering from behind the locker must be rejected (front-side only!)
+  surv.position.set(
+    lock.position.x - lock.frontNormal.x * 1.1,
+    0,
+    lock.position.z - lock.frontNormal.z * 1.1,
+  );
+  sim.receiveAction('cli_surv', 'space');
+  assert.equal(surv.insideLockerId, null, 'Survivor must NOT phase into Locker from behind');
+
+  // 2. Slow Silent Entry from front (sprint=false) -> 1.25s transition, doorAnimMode='slow', NO Loud Noise!
+  surv.position.set(
+    lock.position.x + lock.frontNormal.x * 1.05,
+    0,
+    lock.position.z + lock.frontNormal.z * 1.05,
+  );
+  sim.receiveInput('cli_surv', {
+    seq: 1, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  sim.buildScopedSnapshotForClient('cli_killer'); // clear queue
+  sim.receiveAction('cli_surv', 'space');
+
+  assert.equal(surv.insideLockerId, lock.id, 'Slow entry claims locker immediately');
+  assert.equal(lock.doorAnimMode, 'slow', 'Slow entry plays slow single-door creak animation');
+  assert.ok(surv.lockerTransition !== null && surv.lockerTransition.phase === 'entering', 'Entering transition active');
+  const slowEnterEvents = sim.buildScopedSnapshotForClient('cli_killer')!.events;
+  assert.equal(
+    slowEnterEvents.some((e) => e.type === 'loud_noise'),
+    false,
+    'Slow stealth locker entry must NOT emit a Loud Noise Notification',
+  );
+
+  // Step through 1.3s to complete slow entry cleanly
+  for (let i = 0; i < 26; i++) sim.step(0.05);
+  assert.equal(surv.lockerTransition, null, 'Slow entry finishes cleanly after 1.25s');
+  assert.equal(surv.insideLockerId, lock.id, 'Survivor remains hidden inside locker');
+  assert.equal(surv.inChase, false, 'Hiding inside locker breaks Chase');
+
+  // 3. Another Survivor trying to enter the SAME occupied locker rattles the doors cleanly!
+  ally.position.set(
+    lock.position.x + lock.frontNormal.x * 1.05,
+    0,
+    lock.position.z + lock.frontNormal.z * 1.05,
+  );
+  (sim as unknown as { trySurvivorSecondaryAction: (a: unknown, s: boolean) => boolean }).trySurvivorSecondaryAction(ally, false);
+  assert.equal(ally.insideLockerId, null, 'Second Survivor cannot enter occupied locker');
+  assert.equal(lock.doorAnimMode, 'rattle', 'Occupied locker triggers authentic door rattle animation');
+
+  // 4. AFK Stillness Crows escalate 1 (35s) -> 2 (50s) -> 3 (65s + Loud Noise Notification to Killer!)
+  for (let i = 0; i < 36; i++) sim.step(1.0);
+  assert.equal(surv.lockerCrowCount, 1, '1st Stillness Crow spawns at >= 35s AFK in locker');
+  assert.equal(lock.crowCount, 1);
+
+  for (let i = 0; i < 15; i++) sim.step(1.0);
+  assert.equal(surv.lockerCrowCount, 2, '2nd Stillness Crow spawns at >= 50s AFK in locker');
+
+  sim.buildScopedSnapshotForClient('cli_killer'); // drain events
+  for (let i = 0; i < 16; i++) sim.step(1.0);
+  assert.equal(surv.lockerCrowCount, 3, '3rd Stillness Crow spawns at >= 65s AFK in locker');
+  const crowAlertEvents = sim.buildScopedSnapshotForClient('cli_killer')!.events;
+  assert.ok(
+    crowAlertEvents.some((e) => e.type === 'loud_noise'),
+    '3rd Stillness Crow must trigger Loud Noise Notification revealing the locker to Killer',
+  );
+
+  // 5. Fast Rushed Exit (sprint=true + Space) -> clears crows, plays fast slam, emits Loud Noise!
+  sim.receiveInput('cli_surv', {
+    seq: 2, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: true, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  sim.receiveAction('cli_surv', 'space');
+  assert.equal(surv.lockerCrowCount, 0, 'Exiting locker immediately disperses Stillness Crows');
+  assert.equal(lock.crowCount, 0);
+  assert.equal(lock.doorAnimMode, 'fast', 'Fast exit slams both doors wide');
+  const fastExitEvents = sim.buildScopedSnapshotForClient('cli_killer')!.events;
+  assert.ok(
+    fastExitEvents.some((e) => e.type === 'loud_noise'),
+    'Fast rushed locker exit must emit Loud Noise Notification to Killer',
+  );
+  for (let i = 0; i < 12; i++) sim.step(0.05);
+  assert.equal(surv.insideLockerId, null, 'Survivor cleanly exits locker after 0.50s fast exit');
+  assert.equal(lock.state, 'empty');
+
+  // 6. Killer searching an EMPTY locker commits to authentic 1.50s search lock!
+  killer.position.set(
+    lock.position.x + lock.frontNormal.x * 1.05,
+    0,
+    lock.position.z + lock.frontNormal.z * 1.05,
+  );
+  sim.receiveAction('cli_killer', 'space');
+  assert.equal(killer.actionLockKind, 'locker', 'Searching empty locker starts authentic locker search lock');
+  assert.ok(killer.actionLockTimer >= 1.4, `Expected ~1.50s empty search lock, got ${killer.actionLockTimer}`);
+  assert.equal(lock.doorAnimMode, 'killer_search');
+  for (let i = 0; i < 32; i++) sim.step(0.05);
+  assert.ok(killer.actionLockTimer <= 0, 'Empty search lock finishes cleanly');
+
+  // 7. Fast Rushed Entry + Killer Dramatic 1.45s Locker Grab (even while Healthy -> straight to shoulder!)
+  surv.health = 'healthy';
+  surv.position.set(
+    lock.position.x + lock.frontNormal.x * 1.05,
+    0,
+    lock.position.z + lock.frontNormal.z * 1.05,
+  );
+  killer.position.set(lock.position.x + 25, 0, lock.position.z + 25);
+  sim.receiveInput('cli_surv', {
+    seq: 3, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+    sprint: true, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  sim.receiveAction('cli_surv', 'space');
+  const fastEnterEvents = sim.buildScopedSnapshotForClient('cli_killer')!.events;
+  assert.ok(fastEnterEvents.some((e) => e.type === 'loud_noise'), 'Fast rushed entry emits Loud Noise');
+  for (let i = 0; i < 12; i++) sim.step(0.05);
+  assert.equal(surv.insideLockerId, lock.id);
+
+  // Move Killer to front of occupied locker and open it -> 1.45s dramatic grab -> carries Survivor!
+  killer.position.set(
+    lock.position.x + lock.frontNormal.x * 1.05,
+    0,
+    lock.position.z + lock.frontNormal.z * 1.05,
+  );
+  sim.receiveAction('cli_killer', 'space');
+  assert.equal(killer.actionLockKind, 'locker_grab', 'Opening occupied locker triggers 1.45s dramatic grab lock');
+  assert.equal(lock.doorAnimMode, 'killer_grab');
+  assert.equal(surv.lockerTransition?.phase, 'grabbed', 'Hiding Survivor is visibly exposed during grab');
+  for (let i = 0; i < 32; i++) sim.step(0.05);
+  assert.equal(surv.insideLockerId, null, 'Grabbed Survivor is removed from locker');
+  assert.equal(surv.carriedByKiller, true, 'Grabbed Survivor is hoisted onto Killer shoulder');
+  assert.equal(killer.carryingSurvivorId, surv.id);
+  assert.equal(lock.state, 'empty');
+});

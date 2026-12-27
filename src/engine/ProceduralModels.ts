@@ -3097,8 +3097,9 @@ export function createExitGateModel(): {
 
 export function createLockerModel(): {
   group: THREE.Group;
-  leftDoor: THREE.Mesh;
-  rightDoor: THREE.Mesh;
+  leftDoor: THREE.Object3D;
+  rightDoor: THREE.Object3D;
+  crowsGroup: THREE.Group;
   auraMesh: THREE.Object3D;
 } {
   const tex = TextureFactory.get();
@@ -3109,6 +3110,11 @@ export function createLockerModel(): {
     roughness: 0.68,
     metalness: 0.52,
   });
+  const interiorMat = new THREE.MeshStandardMaterial({
+    color: 0x160a0a,
+    roughness: 0.88,
+    metalness: 0.35,
+  });
   const doorMat = new THREE.MeshStandardMaterial({
     map: tex.lockerSet.map,
     normalMap: tex.lockerSet.normalMap,
@@ -3116,30 +3122,146 @@ export function createLockerModel(): {
     roughness: 0.62,
     metalness: 0.52,
   });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x262428,
+    roughness: 0.48,
+    metalness: 0.78,
+  });
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: 0x8f8a80,
+    roughness: 0.38,
+    metalness: 0.88,
+  });
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.35, 0.85), bodyMat);
-  body.position.y = 1.175;
-  body.castShadow = true;
-  body.receiveShadow = true;
-  group.add(body);
+  // Hollow steel locker shell (back, left, right, roof, floor) so open doors reveal the dark interior!
+  const backPanel = new THREE.Mesh(new THREE.BoxGeometry(1.06, 2.36, 0.06), bodyMat);
+  backPanel.position.set(0, 1.18, -0.4);
+  backPanel.castShadow = true;
+  backPanel.receiveShadow = true;
+  group.add(backPanel);
 
-  const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(0.5, 2.24, 0.06), doorMat);
-  leftDoor.position.set(-0.25, 1.17, 0.44);
-  group.add(leftDoor);
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.36, 0.86), bodyMat);
+  leftWall.position.set(-0.5, 1.18, 0);
+  leftWall.castShadow = true;
+  leftWall.receiveShadow = true;
+  group.add(leftWall);
 
-  const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(0.5, 2.24, 0.06), doorMat);
-  rightDoor.position.set(0.25, 1.17, 0.44);
-  group.add(rightDoor);
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.36, 0.86), bodyMat);
+  rightWall.position.set(0.5, 1.18, 0);
+  rightWall.castShadow = true;
+  rightWall.receiveShadow = true;
+  group.add(rightWall);
+
+  const topRoof = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.08, 0.88), bodyMat);
+  topRoof.position.set(0, 2.34, 0);
+  topRoof.castShadow = true;
+  group.add(topRoof);
+
+  const floorPlate = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.06, 0.84), interiorMat);
+  floorPlate.position.set(0, 0.03, 0);
+  group.add(floorPlate);
+
+  // Dark inner backing + top shelf + rusted coat bar for depth when Killer opens the locker
+  const innerBack = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 2.22), interiorMat);
+  innerBack.position.set(0, 1.18, -0.36);
+  group.add(innerBack);
+
+  const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.035, 0.68), trimMat);
+  shelf.position.set(0, 1.98, -0.04);
+  group.add(shelf);
+
+  // Outer-edge hinged double doors (hinges at x = -0.49 and x = +0.49, z = +0.42!)
+  const buildDoorHalf = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.49, 1.17, 0.42);
+
+    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.485, 2.22, 0.05), doorMat);
+    doorPanel.position.set(-side * 0.245, 0, 0.015);
+    doorPanel.castShadow = true;
+    doorPanel.receiveShadow = true;
+    pivot.add(doorPanel);
+
+    // Iconic DBD eye-level horizontal louvered vent slots
+    for (let v = 0; v < 4; v++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.022, 0.02), trimMat);
+      slat.position.set(-side * 0.245, 0.62 - v * 0.065, 0.045);
+      slat.rotation.x = 0.25;
+      pivot.add(slat);
+    }
+
+    // Center-edge brushed steel handle & latch plate
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.19, 0.045), handleMat);
+    handle.position.set(-side * 0.43, 0.06, 0.055);
+    pivot.add(handle);
+
+    // Upper & lower hinge barrels
+    for (const hy of [-0.82, 0.82]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.09, 6), trimMat);
+      hinge.position.set(0, hy, 0.02);
+      pivot.add(hinge);
+    }
+
+    return pivot;
+  };
+
+  const leftDoor = buildDoorHalf(-1);
+  const rightDoor = buildDoorHalf(1);
+  group.add(leftDoor, rightDoor);
+
+  // 3D AFK Stillness Crows orbiting above the locker (hidden until crowCount >= 1..3!)
+  const crowsGroup = new THREE.Group();
+  crowsGroup.position.set(0, 2.72, 0);
+  crowsGroup.visible = false;
+  const crowMat = new THREE.MeshStandardMaterial({
+    color: 0x111218,
+    roughness: 0.72,
+    metalness: 0.2,
+  });
+  const beakMat = new THREE.MeshStandardMaterial({
+    color: 0x4b4642,
+    roughness: 0.55,
+  });
+  for (let c = 0; c < 3; c++) {
+    const crowPivot = new THREE.Group();
+    crowPivot.name = `crow_${c}`;
+    crowPivot.visible = false;
+
+    const body = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.26, 6), crowMat);
+    body.rotation.x = Math.PI * 0.5;
+    crowPivot.add(body);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.052, 6, 5), crowMat);
+    head.position.set(0, 0.035, 0.13);
+    crowPivot.add(head);
+
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.075, 4), beakMat);
+    beak.rotation.x = Math.PI * 0.5;
+    beak.position.set(0, 0.03, 0.19);
+    crowPivot.add(beak);
+
+    const leftWing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.014, 0.11), crowMat);
+    leftWing.name = 'wing_l';
+    leftWing.position.set(-0.13, 0.02, 0.01);
+    crowPivot.add(leftWing);
+
+    const rightWing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.014, 0.11), crowMat);
+    rightWing.name = 'wing_r';
+    rightWing.position.set(0.13, 0.02, 0.01);
+    crowPivot.add(rightWing);
+
+    crowsGroup.add(crowPivot);
+  }
+  group.add(crowsGroup);
 
   const auraMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 2.4, 0.9),
+    new THREE.BoxGeometry(1.12, 2.42, 0.92),
     createAuraMaterial(0x52c4ff),
   );
-  auraMesh.position.y = 1.2;
+  auraMesh.position.y = 1.21;
   auraMesh.visible = false;
   group.add(auraMesh);
 
-  return { group, leftDoor, rightDoor, auraMesh };
+  return { group, leftDoor, rightDoor, crowsGroup, auraMesh };
 }
 
 export function createChestModel(): {

@@ -90,14 +90,20 @@ export interface ExitGateEntity extends WorldInteractable {
   doorColliderId?: string;
 }
 
+export type LockerDoorAnimMode = 'none' | 'slow' | 'fast' | 'killer_search' | 'killer_grab' | 'rattle';
+
 export interface LockerEntity extends WorldInteractable {
   type: 'locker';
   state: 'empty' | 'occupied';
-  leftDoor: THREE.Mesh;
-  rightDoor: THREE.Mesh;
+  leftDoor: THREE.Object3D;
+  rightDoor: THREE.Object3D;
+  crowsGroup?: THREE.Group;
   frontNormal: THREE.Vector3;
   occupantId?: string | null;
   doorAnimTimer?: number;
+  doorAnimDuration?: number;
+  doorAnimMode?: LockerDoorAnimMode;
+  crowCount?: number;
 }
 
 export interface ChestEntity extends WorldInteractable {

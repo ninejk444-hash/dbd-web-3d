@@ -363,10 +363,10 @@ export class SurvivorBotAI extends BaseBotBrain {
       return { ...idleIntent, moveX: dir.x, moveZ: dir.z };
     }
 
-    // 4. Inside Locker -> Exit safely once Killer leaves
+    // 4. Inside Locker -> Exit safely once Killer leaves OR before AFK Crows reach stage 2!
     if (actor.insideLockerId) {
-      if (distToKiller > 17) {
-        return { ...idleIntent, secondary: true };
+      if (distToKiller > 17 || actor.lockerCrowCount >= 2) {
+        return { ...idleIntent, secondary: true, sprint: distToKiller < 10 };
       }
       return idleIntent;
     }
@@ -910,9 +910,11 @@ export class KillerBotAI extends BaseBotBrain {
           }
         }
         if (bestLocker) {
+          const faceX = bestLocker.position.x + bestLocker.frontNormal.x * 0.58;
+          const faceZ = bestLocker.position.z + bestLocker.frontNormal.z * 0.58;
           if (
-            bestDist <= 1.85 &&
-            ctx.collision.hasVisionLineOfSight(killer.position.x, killer.position.z, bestLocker.position.x, bestLocker.position.z)
+            bestDist <= 1.95 &&
+            ctx.collision.hasVisionLineOfSight(killer.position.x, killer.position.z, faceX, faceZ)
           ) {
             return { ...idleIntent, interact: true };
           }

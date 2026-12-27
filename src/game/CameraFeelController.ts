@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GAME_CONFIG } from '../core/GameConfig';
+import type { LockerEntity } from '../core/Types';
 import type { KillerViewModelBundle } from '../engine/ProceduralModels';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import type { CharacterActor } from './CharacterActor';
@@ -122,6 +123,19 @@ export class CameraFeelController {
         const bend = Math.sin(p * Math.PI);
         targetDip -= bend * 0.48;
         targetKickPitch -= bend * 0.42;
+      } else if (k.actionLockKind === 'locker') {
+        // Lean slightly into the open locker doors to inspect, then pull back cleanly
+        const peer = Math.sin(p * Math.PI);
+        targetKickPitch -= peer * 0.1;
+        targetRoll += Math.sin(p * Math.PI * 2) * 0.032;
+      } else if (k.actionLockKind === 'locker_grab') {
+        // Dramatic DBD Locker Grab: yank doors wide, grab hiding Survivor, heave onto left shoulder!
+        const reach = p < 0.45 ? Math.sin((p / 0.45) * Math.PI * 0.5) : Math.cos(((p - 0.45) / 0.55) * Math.PI * 0.5);
+        targetKickPitch -= reach * 0.14;
+        targetDip -= reach * 0.12;
+        if (p >= 0.42) {
+          targetRoll += Math.sin(((p - 0.42) / 0.58) * Math.PI) * 0.12;
+        }
       }
     }
 
@@ -377,7 +391,54 @@ export class CameraFeelController {
     collision: CollisionWorld,
     localActor: CharacterActor,
     focusActor: CharacterActor,
+    insideLocker: LockerEntity | null = null,
   ): void {
+    // Authentic Dead by Daylight Locker Peeking Perspective!
+    if (insideLocker && focusActor.id === localActor.id) {
+      const outYaw = Math.atan2(insideLocker.frontNormal.x, insideLocker.frontNormal.z);
+      const isClosedInside = !focusActor.lockerTransition && focusActor.lockerAction === 'none';
+
+      if (isClosedInside) {
+        // Eye-level vantage peering straight out through the red iron locker's louvered vent slats!
+        // Clamp player look cleanly within +/- 68 deg of frontNormal so camera NEVER clips into the wall behind!
+        const centerLookYaw = outYaw + Math.PI;
+        const relYaw = wrapAngle(localActor.yaw - centerLookYaw);
+        const clampedRelYaw = Math.max(-1.18, Math.min(1.18, relYaw));
+        localActor.yaw = centerLookYaw + clampedRelYaw;
+        const clampedPitch = Math.max(-0.42, Math.min(0.36, localActor.pitch));
+        localActor.pitch = clampedPitch;
+
+        const breathY = Math.sin(animClock * 1.9) * 0.011;
+        camera.position.set(
+          insideLocker.position.x + insideLocker.frontNormal.x * 0.54,
+          1.62 + breathY,
+          insideLocker.position.z + insideLocker.frontNormal.z * 0.54,
+        );
+        camera.rotation.order = 'YXZ';
+        camera.rotation.y = localActor.yaw;
+        camera.rotation.x = clampedPitch;
+        camera.rotation.z = Math.sin(animClock * 0.95) * 0.008;
+        return;
+      }
+
+      // Entering / Exiting / Grabbed transition: cinematic front-angle framing watching the double doors swing!
+      const sideX = -insideLocker.frontNormal.z;
+      const sideZ = insideLocker.frontNormal.x;
+      const camX = insideLocker.position.x + insideLocker.frontNormal.x * 2.15 + sideX * 0.65;
+      const camZ = insideLocker.position.z + insideLocker.frontNormal.z * 2.15 + sideZ * 0.65;
+      this.camPivot.set(
+        insideLocker.position.x + insideLocker.frontNormal.x * 0.45,
+        1.35,
+        insideLocker.position.z + insideLocker.frontNormal.z * 0.45,
+      );
+      this.camDesired.set(camX, 1.56, camZ);
+      const hitT = collision.raycastCamera(this.camPivot, this.camDesired, 0.22);
+      this.camDiff.subVectors(this.camDesired, this.camPivot).multiplyScalar(hitT);
+      camera.position.copy(this.camPivot).add(this.camDiff);
+      camera.lookAt(this.camPivot);
+      return;
+    }
+
     const isHooked = focusActor.health === 'hooked';
     const isAscending = isHooked && focusActor.sacrificeTimer > 0;
     const desiredHeight =

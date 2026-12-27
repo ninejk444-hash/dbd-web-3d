@@ -57,6 +57,14 @@ import type { BuiltMap } from '../world/MapBuilder';
 import { CameraFeelController } from './CameraFeelController';
 import { CharacterActor } from './CharacterActor';
 import {
+  computeLockerCrowCount,
+  getLockerFrontPosition,
+  getLockerInsidePosition,
+  isInFrontOfLocker,
+  triggerLockerDoorAnim,
+  updateLockerVisuals,
+} from './LockerSystem';
+import {
   computeBlinkChargeDistance,
   computeNurseFatigueDuration,
   computeValidatedBlinkLanding,
@@ -133,6 +141,8 @@ export interface TrialHudSnapshot {
   playerSpeed: number;
   playerHealth: string;
   playerInChase: boolean;
+  playerInLocker: boolean;
+  playerLockerCrows: number;
   bloodlustTier: number;
   terrorIntensity: number;
   lullabyIntensity: number;
@@ -238,6 +248,7 @@ export class TrialManager {
   private localItemDepleted = false;
   private camFeel = new CameraFeelController();
   private animClock = 0;
+  private lastLocalSprintHeld = false;
   private onToast: (msg: string, duration?: number) => void;
 
   // Temp audio vectors & Phase 8 VFX timers
@@ -702,7 +713,7 @@ export class TrialManager {
     // 2. Survivor Hatch Jump (works even while Dying/crawling!) or Vault / Pallet Drop / Locker
     if (this.localActor.role === 'survivor' && this.localActor.isPlayableOnMap()) {
       if (this.trySurvivorHatchEscape(this.localActor)) return;
-      this.trySurvivorSecondaryAction(this.localActor);
+      this.trySurvivorSecondaryAction(this.localActor, this.lastLocalSprintHeld);
     } else if (this.localActor.role === 'killer') {
       this.tryKillerContextAction(this.localActor);
     }
@@ -839,6 +850,7 @@ export class TrialManager {
 
   update(dt: number, localCmd: PlayerCommand): TrialHudSnapshot {
     this.animClock += dt;
+    this.lastLocalSprintHeld = localCmd.sprint;
     if (!this.trialFinished) {
       this.trialElapsed += dt;
     }
@@ -1356,6 +1368,38 @@ export class TrialManager {
         }
         this.onToast(`🪤😱 The Ironjaw ยก ${surv.name} ออกจากกับดักเหล็กขึ้นบ่าทันที!`, 2.8);
       }
+    } else if (kind === 'locker_grab' && targetId) {
+      const lock = this.map.lockers.find((l) => l.id === targetId);
+      if (lock) {
+        const hiding = lock.occupantId ? this.survivors.find((s) => s.id === lock.occupantId) : null;
+        lock.state = 'empty';
+        lock.occupantId = null;
+        lock.crowCount = 0;
+        if (hiding) {
+          hiding.insideLockerId = null;
+          hiding.lockerTransition = null;
+          hiding.lockerAction = 'none';
+          hiding.lockerAfkTimer = 0;
+          hiding.lockerCrowCount = 0;
+          hiding.lockerCrowNoiseTimer = 0;
+          hiding.health = 'dying';
+          hiding.selfHealProgress = 0;
+          hiding.healProgress = 0;
+          hiding.carriedByKiller = true;
+          hiding.wiggleProgress = 0;
+          actor.carryingSurvivorId = hiding.id;
+          if (this.corruptRemaining > 0) this.unblockCorruptGenerators();
+          if (actor.id === this.localActor.id) {
+            this.awardBP('hunter', 600, 'จับเหยื่อในตู้ Locker (Grab)');
+          }
+          this.onToast(`😱 Killer เปิดตู้จับ ${hiding.name} ออกมาอุ้มทันที!`, 3.0);
+        }
+      }
+    } else if (kind === 'locker' && targetId) {
+      const lock = this.map.lockers.find((l) => l.id === targetId);
+      if (lock && actor.id === this.localActor.id) {
+        this.onToast('🚪 ตู้ Locker ว่างเปล่า', 1.4);
+      }
     }
   }
 
@@ -1648,13 +1692,140 @@ export class TrialManager {
       return;
     }
 
-    // 3. Inside Locker
+    // 3. Inside Locker (Smooth Enter/Exit/Grab choreography + Muffled Breathing + AFK Stillness Crows!)
     if (surv.insideLockerId) {
-      surv.activityLabel = 'ซ่อนในตู้';
       surv.velocity.set(0, 0, 0);
       surv.speed = 0;
+      surv.inChase = false;
+      surv.flashlightActive = false;
+      surv.mapChanneling = false;
+      surv.keyChanneling = false;
+
+      const lock = this.map.lockers.find((l) => l.id === surv.insideLockerId);
+      if (!lock) {
+        surv.insideLockerId = null;
+        surv.lockerTransition = null;
+        surv.lockerAction = 'none';
+        return;
+      }
+
+      if (surv.lockerTransition) {
+        const tr = surv.lockerTransition;
+        tr.elapsed += dt;
+        const t = Math.max(0, Math.min(1, tr.elapsed / Math.max(0.05, tr.duration)));
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        surv.lockerAction = tr.phase;
+
+        if (tr.phase === 'entering') {
+          surv.activityLabel = tr.fast ? 'พุ่งเข้าตู้' : 'กำลังเข้าตู้';
+          surv.position.set(
+            tr.startX + (tr.targetX - tr.startX) * ease,
+            0,
+            tr.startZ + (tr.targetZ - tr.startZ) * ease,
+          );
+          const intoYaw = Math.atan2(lock.position.x - tr.startX, lock.position.z - tr.startZ);
+          surv.facingYaw = t < 0.55 ? intoYaw : this.lerpAngle(intoYaw, tr.targetYaw, (t - 0.55) / 0.45);
+          surv.setAnimState(tr.fast ? 'run' : 'walk');
+          if (isLocal) {
+            this.localActiveAction = {
+              label: tr.fast ? '💨 พุ่งเข้าตู้ Locker (เสียงดัง!)' : '🚪 ค่อยๆ เข้าซ่อนในตู้ Locker...',
+              progress: t,
+            };
+          }
+          if (t >= 1) {
+            surv.position.set(tr.targetX, 0, tr.targetZ);
+            surv.facingYaw = tr.targetYaw;
+            surv.lockerTransition = null;
+            surv.lockerAction = 'none';
+          }
+        } else if (tr.phase === 'exiting') {
+          surv.activityLabel = tr.fast ? 'พุ่งออกจากตู้' : 'กำลังออกจากตู้';
+          surv.position.set(
+            tr.startX + (tr.targetX - tr.startX) * ease,
+            0,
+            tr.startZ + (tr.targetZ - tr.startZ) * ease,
+          );
+          surv.facingYaw = tr.targetYaw;
+          surv.setAnimState(tr.fast ? 'run' : 'walk');
+          if (isLocal) {
+            this.localActiveAction = {
+              label: tr.fast ? '💨 พุ่งออกจากตู้ Locker (เสียงดัง!)' : '🚪 ค่อยๆ ออกจากตู้ Locker...',
+              progress: t,
+            };
+          }
+          if (t >= 1) {
+            surv.position.set(tr.targetX, 0, tr.targetZ);
+            this.collision.resolveMovement(surv.position, GAME_CONFIG.SURVIVOR_RADIUS, GAME_CONFIG.SURVIVOR_HEIGHT);
+            lock.state = 'empty';
+            lock.occupantId = null;
+            lock.crowCount = 0;
+            surv.insideLockerId = null;
+            surv.lockerTransition = null;
+            surv.lockerAction = 'none';
+          }
+        } else if (tr.phase === 'grabbed') {
+          surv.activityLabel = 'ถูกจับคาตู้!';
+          const front = getLockerFrontPosition(lock, 0.35 + ease * 0.42);
+          surv.position.set(front.x, 0, front.z);
+          surv.facingYaw = tr.targetYaw;
+          surv.setAnimState('stun');
+          if (isLocal) {
+            this.localActiveAction = { label: '😱 Killer เปิดตู้เจอตัวคุณแล้ว!', progress: t };
+          }
+        }
+        return;
+      }
+
+      // Fully hidden behind closed red iron locker doors
+      surv.lockerAction = 'none';
+      surv.activityLabel = surv.lockerCrowCount > 0 ? `ซ่อนในตู้ (อีกา ${surv.lockerCrowCount}/3)` : 'ซ่อนในตู้';
+      const inside = getLockerInsidePosition(lock);
+      surv.position.set(inside.x, 0, inside.z);
+      surv.facingYaw = Math.atan2(lock.frontNormal.x, lock.frontNormal.z);
+
+      // Muffled injured breathing audible only at point-blank distance (< 5.5m)
+      if (surv.health === 'injured') {
+        surv.lockerBreathTimer -= dt;
+        if (surv.lockerBreathTimer <= 0) {
+          surv.lockerBreathTimer = 3.1;
+          const dLocal = Math.hypot(lock.position.x - this.localActor.position.x, lock.position.z - this.localActor.position.z);
+          if (dLocal <= 5.5 || isLocal) {
+            this.audio.playMuffledBreath(isLocal ? 0.55 : Math.max(0.18, 1 - dLocal / 5.5), {
+              x: lock.position.x,
+              y: 1.5,
+              z: lock.position.z,
+            });
+          }
+        }
+      }
+
+      // Authentic DBD AFK Stillness Crows (35s -> 1, 50s -> 2, 65s -> 3 + periodic Loud Noise Notification!)
+      surv.lockerAfkTimer += dt;
+      const nextCrows = computeLockerCrowCount(surv.lockerAfkTimer);
+      lock.crowCount = nextCrows;
+      if (nextCrows > surv.lockerCrowCount) {
+        surv.lockerCrowCount = nextCrows;
+        this.audio.playStillnessCrow(nextCrows, { x: lock.position.x, y: 2.75, z: lock.position.z });
+        if (isLocal) {
+          this.onToast(
+            nextCrows >= 3
+              ? '🐦 อีกา 3 ตัวบินวนเหนือตู้แล้ว! ตำแหน่งของคุณถูกแจ้งเตือนให้ Killer!'
+              : `🐦 แอบในตู้นานเกินไป! อีกาจับกลุ่มบนตู้แล้ว (${nextCrows}/3) รีบออกมา!`,
+            3.2,
+          );
+        }
+      }
+      if (surv.lockerCrowCount >= 3) {
+        surv.lockerCrowNoiseTimer -= dt;
+        if (surv.lockerCrowNoiseTimer <= 0) {
+          surv.lockerCrowNoiseTimer = GAME_CONFIG.LOCKER_CROW_NOISE_INTERVAL;
+          this.audio.playStillnessCrow(3, { x: lock.position.x, y: 2.75, z: lock.position.z });
+          this.emitLoudNoise(lock.position.x, 2.7, lock.position.z, '🐦 อีกาแจ้งตำแหน่ง! Survivor ซ่อนในตู้นานเกินไป', false);
+        }
+      }
+
       if (intent.secondary && surv.isBot) {
-        this.exitLocker(surv, false);
+        this.startExitLocker(surv, intent.sprint);
       }
       return;
     }
@@ -1780,7 +1951,7 @@ export class TrialManager {
 
     // 6. Bot Secondary Action (Drop Pallet / Vault Window)
     if (surv.isBot && intent.secondary) {
-      if (this.trySurvivorSecondaryAction(surv)) return;
+      if (this.trySurvivorSecondaryAction(surv, intent.sprint)) return;
     }
 
     // 7. Continuous Primary Interact (Unhook -> Heal Ally -> Repair Gen -> Open Exit Gate)
@@ -2382,12 +2553,13 @@ export class TrialManager {
     return true;
   }
 
-  private trySurvivorSecondaryAction(surv: CharacterActor): boolean {
+  private trySurvivorSecondaryAction(surv: CharacterActor, sprintHeld = false): boolean {
     if (surv.health !== 'healthy' && surv.health !== 'injured') return false;
 
-    // Exit Locker if currently inside
+    // Exit Locker if currently inside (and not mid-animation!)
     if (surv.insideLockerId) {
-      this.exitLocker(surv, surv.stance === 'sprint');
+      if (surv.lockerTransition) return true;
+      this.startExitLocker(surv, sprintHeld);
       return true;
     }
 
@@ -2430,24 +2602,65 @@ export class TrialManager {
       return true;
     }
 
-    // 3. Enter Locker
+    // 3. Enter Locker (Front-side only! Slow stealth vs Fast loud slam + Occupied door rattle!)
     for (const lock of this.map.lockers) {
-      if (lock.state !== 'empty') continue;
-      const d = Math.hypot(surv.position.x - lock.position.x, surv.position.z - lock.position.z);
-      if (d > 1.7) continue;
+      if (!isInFrontOfLocker(surv.position.x, surv.position.z, lock, GAME_CONFIG.LOCKER_INTERACT_RANGE)) continue;
+
+      if (lock.state !== 'empty') {
+        triggerLockerDoorAnim(lock, 'rattle', 0.45);
+        this.audio.playLockerDoor('rattle', { x: lock.position.x, y: 1.2, z: lock.position.z });
+        if (surv.id === this.localActor.id) {
+          this.onToast('🚪 มีเพื่อนซ่อนอยู่ในตู้นี้อยู่แล้ว!', 1.9);
+        }
+        return true;
+      }
+
+      const fast = sprintHeld || surv.stance === 'sprint';
+      const duration = fast ? GAME_CONFIG.LOCKER_FAST_ENTER_DURATION : GAME_CONFIG.LOCKER_SLOW_ENTER_DURATION;
+      const inside = getLockerInsidePosition(lock);
+      const outYaw = Math.atan2(lock.frontNormal.x, lock.frontNormal.z);
 
       lock.state = 'occupied';
       lock.occupantId = surv.id;
-      lock.doorAnimTimer = 0.65;
+      lock.crowCount = 0;
+      triggerLockerDoorAnim(lock, fast ? 'fast' : 'slow', duration);
+
       surv.insideLockerId = lock.id;
-      surv.position.set(lock.position.x, 0, lock.position.z);
-      const fast = surv.stance === 'sprint';
-      this.audio.playVaultScuff(fast);
+      surv.lockerAfkTimer = 0;
+      surv.lockerCrowCount = 0;
+      surv.lockerCrowNoiseTimer = 0;
+      surv.lockerBreathTimer = 2.6;
+      surv.inChase = false;
+      surv.flashlightActive = false;
+      surv.mapChanneling = false;
+      surv.keyChanneling = false;
+      surv.lockerAction = 'entering';
+      surv.lockerTransition = {
+        lockerId: lock.id,
+        phase: 'entering',
+        fast,
+        elapsed: 0,
+        duration,
+        startX: surv.position.x,
+        startZ: surv.position.z,
+        targetX: inside.x,
+        targetZ: inside.z,
+        targetYaw: outYaw,
+      };
+
+      this.audio.playLockerDoor(fast ? 'fast' : 'slow', { x: lock.position.x, y: 1.2, z: lock.position.z });
       if (fast) {
-        this.emitLoudNoise(lock.position.x, 1.4, lock.position.z, 'เข้าตู้เสียงดัง (Fast Locker)', false);
+        this.emitLoudNoise(lock.position.x, 1.4, lock.position.z, '💥 พุ่งเข้าตู้เสียงดัง (Rushed Locker)', false);
       }
       if (surv.id === this.localActor.id) {
-        this.onToast('ซ่อนตัวในตู้ Locker แล้ว — กด [Space] เพื่อออก', 2.2);
+        this.localActor.yaw = outYaw + Math.PI;
+        this.localActor.pitch = -0.08;
+        this.onToast(
+          fast
+            ? '💥 พุ่งซ่อนในตู้ Locker! (เสียงดังแจ้ง Killer • ออร่าถูกซ่อน • ตาบอดในตู้)'
+            : '🚪 ค่อยๆ ซ่อนตัวในตู้ Locker แล้ว (เงียบ • ซ่อนออร่า • กด Space ออกช้า / Shift+Space พุ่งออก)',
+          2.6,
+        );
       }
       return true;
     }
@@ -2455,16 +2668,41 @@ export class TrialManager {
     return false;
   }
 
-  private exitLocker(surv: CharacterActor, fast: boolean): void {
+  private startExitLocker(surv: CharacterActor, fast: boolean): void {
     const lock = this.map.lockers.find((l) => l.id === surv.insideLockerId);
-    if (lock) {
-      lock.state = 'empty';
-      lock.occupantId = null;
-      lock.doorAnimTimer = 0.65;
-      surv.position.copy(lock.position).addScaledVector(lock.frontNormal, 1.15);
+    if (!lock) {
+      surv.insideLockerId = null;
+      surv.lockerTransition = null;
+      surv.lockerAction = 'none';
+      return;
     }
-    surv.insideLockerId = null;
-    this.audio.playVaultScuff(fast);
+    const duration = fast ? GAME_CONFIG.LOCKER_FAST_EXIT_DURATION : GAME_CONFIG.LOCKER_SLOW_EXIT_DURATION;
+    const front = getLockerFrontPosition(lock, 1.08);
+    const outYaw = Math.atan2(lock.frontNormal.x, lock.frontNormal.z);
+
+    lock.crowCount = 0;
+    surv.lockerAfkTimer = 0;
+    surv.lockerCrowCount = 0;
+    surv.lockerCrowNoiseTimer = 0;
+    triggerLockerDoorAnim(lock, fast ? 'fast' : 'slow', duration);
+    surv.lockerAction = 'exiting';
+    surv.lockerTransition = {
+      lockerId: lock.id,
+      phase: 'exiting',
+      fast,
+      elapsed: 0,
+      duration,
+      startX: surv.position.x,
+      startZ: surv.position.z,
+      targetX: front.x,
+      targetZ: front.z,
+      targetYaw: outYaw,
+    };
+
+    this.audio.playLockerDoor(fast ? 'fast' : 'slow', { x: lock.position.x, y: 1.2, z: lock.position.z });
+    if (fast) {
+      this.emitLoudNoise(lock.position.x, 1.4, lock.position.z, '💥 พุ่งออกจากตู้เสียงดัง (Rushed Exit)', false);
+    }
   }
 
   private dropPallet(pal: PalletEntity, dropper: CharacterActor): void {
@@ -2654,7 +2892,8 @@ export class TrialManager {
         break_pallet: 'กำลังพัง Pallet...',
         hook: 'กำลังแขวน Survivor บนตะขอ...',
         unhook: '',
-        locker: 'กำลังตรวจตู้ Locker...',
+        locker: '🚪 กำลังเปิดตรวจตู้ Locker...',
+        locker_grab: '😱 กำลังดึง Survivor ออกจากตู้ Locker!',
         reload_hatchets: '🪓 กำลังเติมขวานขว้าง (5/5)...',
         pickup_trap: '🪤 กำลังเก็บกับดักหมี...',
         grab_trapped: '🪤 กำลังดึง Survivor ออกจากกับดักหมี...',
@@ -2665,7 +2904,11 @@ export class TrialManager {
       }
       if (killer.actionLockKind === 'kick_gen' || killer.actionLockKind === 'break_pallet') {
         killer.setAnimState('kick');
-      } else if (killer.actionLockKind === 'pickup' || killer.actionLockKind === 'grab_trapped') {
+      } else if (
+        killer.actionLockKind === 'pickup' ||
+        killer.actionLockKind === 'grab_trapped' ||
+        killer.actionLockKind === 'locker_grab'
+      ) {
         killer.setAnimState('pickup');
       } else if (killer.actionLockKind === 'hook') {
         killer.setAnimState('hook_place');
@@ -3639,47 +3882,57 @@ export class TrialManager {
       }
     }
 
-    // 6. Search Locker & Grab hiding Survivor (OR Reload Huntress Hatchets — 3.0s DBD exact!)
+    // 6. Search Locker & Grab hiding Survivor (1.50s empty search / 1.45s dramatic grab / 3.0s Huntress reload!)
     for (const lock of this.map.lockers) {
-      const d = Math.hypot(killer.position.x - lock.position.x, killer.position.z - lock.position.z);
-      if (d <= 1.95) {
-        if (!this.collision.hasVisionLineOfSight(killer.position.x, killer.position.z, lock.position.x, lock.position.z)) {
-          continue;
-        }
-        if (killer.isCloaked && lock.state === 'occupied') {
-          if (killer.id === this.localActor.id) {
-            this.onToast('🔔 ต้องปรากฏตัว (Uncloak) ก่อนจึงจะจับเหยื่อในตู้ได้', 1.8);
-          }
-          return false;
-        }
-        killer.facingYaw = Math.atan2(lock.position.x - killer.position.x, lock.position.z - killer.position.z);
-        lock.doorAnimTimer = 0.9;
-        this.audio.playVaultScuff(true, { x: lock.position.x, y: 1.0, z: lock.position.z });
-        if (lock.state === 'occupied' && lock.occupantId) {
-          const hiding = this.survivors.find((s) => s.id === lock.occupantId);
-          lock.state = 'empty';
-          lock.occupantId = null;
-          if (hiding) {
-            hiding.insideLockerId = null;
-            hiding.health = 'dying';
-            hiding.selfHealProgress = 0;
-            hiding.healProgress = 0;
-            hiding.carriedByKiller = true;
-            hiding.wiggleProgress = 0;
-            killer.carryingSurvivorId = hiding.id;
-            if (this.corruptRemaining > 0) this.unblockCorruptGenerators();
-            this.audio.playSurvivorScream(1, { x: lock.position.x, y: 1.4, z: lock.position.z }, false);
-            if (killer.id === this.localActor.id) {
-              this.awardBP('hunter', 600, 'จับเหยื่อในตู้ Locker (Grab)');
-            }
-            this.onToast(`😱 Killer เปิดตู้จับ ${hiding.name} ออกมาอุ้มทันที!`, 3.0);
-          }
-        } else if (killer.killerId === 'huntress' && killer.hatchets < killer.hatchetMax) {
-          killer.startActionLock('reload_hatchets', lock.id, HUNTRESS_POWER_CONFIG.LOCKER_RELOAD_DURATION);
-          killer.facingYaw = Math.atan2(lock.position.x - killer.position.x, lock.position.z - killer.position.z);
-        }
-        return true;
+      if (!isInFrontOfLocker(killer.position.x, killer.position.z, lock, 2.05)) continue;
+      const doorFaceX = lock.position.x + lock.frontNormal.x * 0.58;
+      const doorFaceZ = lock.position.z + lock.frontNormal.z * 0.58;
+      if (!this.collision.hasVisionLineOfSight(killer.position.x, killer.position.z, doorFaceX, doorFaceZ)) {
+        continue;
       }
+      if (killer.isCloaked) {
+        if (killer.id === this.localActor.id) {
+          this.onToast('🔔 ต้องปรากฏตัว (Uncloak) ก่อนจึงจะเปิดตรวจตู้ Locker ได้', 1.8);
+        }
+        return false;
+      }
+
+      const frontPos = getLockerFrontPosition(lock, 1.05);
+      killer.position.x = frontPos.x;
+      killer.position.z = frontPos.z;
+      killer.facingYaw = Math.atan2(lock.position.x - killer.position.x, lock.position.z - killer.position.z);
+      this.audio.playLockerDoor('killer_open', { x: lock.position.x, y: 1.2, z: lock.position.z });
+
+      if (lock.state === 'occupied' && lock.occupantId) {
+        const hiding = this.survivors.find((s) => s.id === lock.occupantId);
+        const grabDur = GAME_CONFIG.LOCKER_KILLER_GRAB_DURATION;
+        triggerLockerDoorAnim(lock, 'killer_grab', grabDur);
+        killer.startActionLock('locker_grab', lock.id, grabDur);
+        if (hiding) {
+          const outYaw = Math.atan2(lock.frontNormal.x, lock.frontNormal.z);
+          hiding.lockerAction = 'grabbed';
+          hiding.lockerTransition = {
+            lockerId: lock.id,
+            phase: 'grabbed',
+            fast: true,
+            elapsed: 0,
+            duration: grabDur,
+            startX: hiding.position.x,
+            startZ: hiding.position.z,
+            targetX: frontPos.x,
+            targetZ: frontPos.z,
+            targetYaw: outYaw,
+          };
+          this.audio.playSurvivorScream(1, { x: lock.position.x, y: 1.4, z: lock.position.z }, false);
+        }
+      } else if (killer.killerId === 'huntress' && killer.hatchets < killer.hatchetMax) {
+        triggerLockerDoorAnim(lock, 'killer_search', HUNTRESS_POWER_CONFIG.LOCKER_RELOAD_DURATION);
+        killer.startActionLock('reload_hatchets', lock.id, HUNTRESS_POWER_CONFIG.LOCKER_RELOAD_DURATION);
+      } else {
+        triggerLockerDoorAnim(lock, 'killer_search', GAME_CONFIG.LOCKER_KILLER_SEARCH_DURATION);
+        killer.startActionLock('locker', lock.id, GAME_CONFIG.LOCKER_KILLER_SEARCH_DURATION);
+      }
+      return true;
     }
 
     // 7. The Trapper: Pick up disarmed Bear Trap (up to 2 carried — 1.0s DBD exact!)
@@ -4156,17 +4409,9 @@ export class TrialManager {
       }
     }
 
-    // 5. Locker door open/close visual feedback
+    // 5. Locker hinged doors & overhead AFK Stillness Crows animation
     for (const lock of this.map.lockers) {
-      if (lock.doorAnimTimer && lock.doorAnimTimer > 0) {
-        lock.doorAnimTimer = Math.max(0, lock.doorAnimTimer - dt);
-        const swing = Math.sin((lock.doorAnimTimer / 0.65) * Math.PI) * 1.1;
-        lock.leftDoor.rotation.y = -swing;
-        lock.rightDoor.rotation.y = swing;
-      } else {
-        lock.leftDoor.rotation.y = 0;
-        lock.rightDoor.rotation.y = 0;
-      }
+      updateLockerVisuals(lock, dt, this.animClock);
     }
 
     // 6. Hatch Spawn Rule: spawns & opens automatically when exactly 1 active Survivor remains!
@@ -4315,7 +4560,7 @@ export class TrialManager {
     let anyInChase = false;
 
     for (const s of this.survivors) {
-      if (s.health !== 'healthy' && s.health !== 'injured') {
+      if ((s.health !== 'healthy' && s.health !== 'injured') || s.insideLockerId) {
         s.inChase = false;
         s.chaseWindowVaults.clear();
         continue;
@@ -4400,12 +4645,15 @@ export class TrialManager {
   private updateAuras(): void {
     const isKiller = this.settings.playerRole === 'killer';
     const localSurv = !isKiller ? this.localActor : null;
-    const mapActive = Boolean(localSurv?.mapChanneling);
-    const keyActive = Boolean(localSurv?.keyChanneling);
-    const hasWOO = Boolean(localSurv?.hasPerk('windows_of_opportunity'));
-    const hasBond = Boolean(localSurv?.hasPerk('bond'));
+    // Authentic DBD Locker Blindness: while hidden inside a locker, Survivor sees NO Auras!
+    const localBlindInLocker = Boolean(localSurv?.insideLockerId) && !this.auraDebugOverride;
+    const mapActive = !localBlindInLocker && Boolean(localSurv?.mapChanneling);
+    const keyActive = !localBlindInLocker && Boolean(localSurv?.keyChanneling);
+    const hasWOO = !localBlindInLocker && Boolean(localSurv?.hasPerk('windows_of_opportunity'));
+    const hasBond = !localBlindInLocker && Boolean(localSurv?.hasPerk('bond'));
     const hookedSurvs = this.survivors.filter((s) => s.health === 'hooked');
     const kindredActive =
+      !localBlindInLocker &&
       hookedSurvs.length > 0 &&
       (Boolean(localSurv?.hasPerk('kindred')) || hookedSurvs.some((s) => s.hasPerk('kindred')));
 
@@ -4427,10 +4675,10 @@ export class TrialManager {
       }
     }
 
-    // Exit Gates: visible when powered OR when Survivor channels Map!
+    // Exit Gates: visible when powered OR when Survivor channels Map (suppressed by Locker Blindness)!
     for (const gate of this.map.exitGates) {
       if (gate.auraMesh) {
-        gate.auraMesh.visible = this.auraDebugOverride || this.gatesPowered || mapActive;
+        gate.auraMesh.visible = this.auraDebugOverride || (!localBlindInLocker && (this.gatesPowered || mapActive));
       }
     }
 
@@ -4486,13 +4734,15 @@ export class TrialManager {
     // - For Killer player: Barbecue & Chilli (>28m after hook), Bitter Murmur (after Gen completion)
     for (const s of this.survivors) {
       if (isKiller) {
+        // Authentic DBD: Lockers completely block ALL Killer Aura Reading (BBQ & Chilli, Bitter Murmur, etc.)!
         const revealed =
-          s.trappedInId !== null ||
-          (this.bbqAuraTimer > 0 && this.bbqRevealIds.has(s.id)) ||
-          (this.bitterMurmurTimer > 0 && this.bitterRevealIds.has(s.id));
+          !s.insideLockerId &&
+          (s.trappedInId !== null ||
+            (this.bbqAuraTimer > 0 && this.bbqRevealIds.has(s.id)) ||
+            (this.bitterMurmurTimer > 0 && this.bitterRevealIds.has(s.id)));
         s.setAuraVisible(revealed && s.isPlayableOnMap(), 0xff2820);
       } else {
-        if (s.id === this.localActor.id || !s.isPlayableOnMap()) {
+        if (s.id === this.localActor.id || !s.isPlayableOnMap() || localBlindInLocker) {
           s.setAuraVisible(false);
           continue;
         }
@@ -4602,8 +4852,14 @@ export class TrialManager {
         return;
       }
       if (actor.insideLockerId) {
-        this.localPromptTitle = 'กำลังซ่อนตัวในตู้ Locker';
-        this.localPromptSub = 'กด [Space] เพื่อออกจากตู้';
+        this.localPromptTitle =
+          actor.lockerCrowCount > 0
+            ? `🚪 กำลังซ่อนในตู้ Locker • 🐦 อีกา (${actor.lockerCrowCount}/3)!`
+            : '🚪 กำลังซ่อนตัวในตู้ Locker (ตาบอด — ซ่อนออร่า)';
+        this.localPromptSub =
+          actor.lockerCrowCount >= 3
+            ? '⚠️ อีกากำลังแจ้งตำแหน่งให้ Killer! กด [Space] ออกช้า หรือ [Shift + Space] พุ่งออกทันที!'
+            : 'กด [Space] ค่อยๆ ออกจากตู้ (เงียบ) • กด [Shift + Space] พุ่งออกจากตู้เร็ว (เสียงดัง!)';
         return;
       }
       if (actor.trappedInId) {
@@ -4710,12 +4966,13 @@ export class TrialManager {
         }
       }
       for (const lock of this.map.lockers) {
-        if (lock.state !== 'empty') continue;
-        if (Math.hypot(actor.position.x - lock.position.x, actor.position.z - lock.position.z) <= 1.7) {
-          this.localPromptTitle = lock.labelTh;
-          this.localPromptSub = 'กด [Space] เพื่อเข้าซ่อนในตู้ Locker';
-          return;
-        }
+        if (!isInFrontOfLocker(actor.position.x, actor.position.z, lock, GAME_CONFIG.LOCKER_INTERACT_RANGE)) continue;
+        this.localPromptTitle = lock.labelTh;
+        this.localPromptSub =
+          lock.state === 'empty'
+            ? 'กด [Space] ค่อยๆ เข้าซ่อน (เงียบ) • กด [Shift + Space] พุ่งเข้าเร็ว (เสียงดัง!)'
+            : 'กด [Space] เพื่อลองเปิดตู้ Locker';
+        return;
       }
     } else {
       // KILLER PROMPTS
@@ -4801,14 +5058,13 @@ export class TrialManager {
       }
 
       for (const lock of this.map.lockers) {
-        if (Math.hypot(actor.position.x - lock.position.x, actor.position.z - lock.position.z) <= 1.95) {
-          this.localPromptTitle = lock.labelTh;
-          this.localPromptSub =
-            actor.killerId === 'huntress' && actor.hatchets < actor.hatchetMax
-              ? `กด [E / Space] เพื่อเติมขวานขว้าง (${actor.hatchets}/${actor.hatchetMax} → 5/5) หรือตรวจตู้`
-              : 'กด [E / Space] เพื่อเปิดตรวจตู้ Locker';
-          return;
-        }
+        if (!isInFrontOfLocker(actor.position.x, actor.position.z, lock, 2.05)) continue;
+        this.localPromptTitle = lock.labelTh;
+        this.localPromptSub =
+          actor.killerId === 'huntress' && actor.hatchets < actor.hatchetMax
+            ? `กด [E / Space] เพื่อเติมขวานขว้าง (${actor.hatchets}/${actor.hatchetMax} → 5/5) หรือตรวจตู้`
+            : 'กด [E / Space] เพื่อเปิดตรวจตู้ Locker (1.5 วิ)';
+        return;
       }
 
       if (actor.killerId === 'trapper') {
@@ -4931,7 +5187,18 @@ export class TrialManager {
       }
     }
 
-    this.camFeel.updateSurvivorTPS(dt, this.animClock, this.camera, this.collision, this.localActor, focusActor);
+    const localLocker = this.localActor.insideLockerId
+      ? (this.map.lockers.find((l) => l.id === this.localActor.insideLockerId) ?? null)
+      : null;
+    this.camFeel.updateSurvivorTPS(
+      dt,
+      this.animClock,
+      this.camera,
+      this.collision,
+      this.localActor,
+      focusActor,
+      localLocker,
+    );
   }
 
   private getFocusSurvivor(): CharacterActor | null {
@@ -5108,6 +5375,8 @@ export class TrialManager {
       playerSpeed: this.localActor.speed,
       playerHealth: this.localActor.health,
       playerInChase: this.localActor.inChase,
+      playerInLocker: Boolean(this.localActor.insideLockerId),
+      playerLockerCrows: this.localActor.lockerCrowCount,
       bloodlustTier: this.killer.bloodlustTier,
       terrorIntensity,
       lullabyIntensity,

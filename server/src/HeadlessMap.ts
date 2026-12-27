@@ -124,6 +124,9 @@ export function buildHeadlessMap(
       frontNormal,
       occupantId: null,
       doorAnimTimer: 0,
+      doorAnimDuration: 0.65,
+      doorAnimMode: 'none',
+      crowCount: 0,
     };
   });
 

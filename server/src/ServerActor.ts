@@ -6,6 +6,7 @@ import { SkillCheckSystem } from '../../src/game/SkillCheckSystem';
 import { ITEM_BY_ID, type SurvivorItemId } from '../../src/items/ItemsData';
 import { powerCooldownBlocksInteract, type PowerCooldownKind } from '../../src/killers/KillerPowerConfig';
 import type { NetActorState, NetInputPacket } from '../../src/net/NetProtocol';
+import type { LockerTransitionState } from '../../src/game/LockerSystem';
 import type { AnyPerkId } from '../../src/perks/PerksData';
 import type { AnyScoreCategory, PerkTier } from '../../src/progression/ProgressionManager';
 
@@ -149,6 +150,11 @@ export class ServerActor {
   public carryingSurvivorId: string | null = null;
   public hookedOnId: string | null = null;
   public insideLockerId: string | null = null;
+  public lockerTransition: LockerTransitionState | null = null;
+  public lockerAfkTimer = 0;
+  public lockerCrowCount: 0 | 1 | 2 | 3 = 0;
+  public lockerCrowNoiseTimer = 0;
+  public lockerBreathTimer = 0;
 
   // Combat, Chase & Action timers
   public hitSpeedBoostTimer = 0;
@@ -165,6 +171,7 @@ export class ServerActor {
     | 'hook'
     | 'unhook'
     | 'locker'
+    | 'locker_grab'
     | 'reload_hatchets'
     | 'pickup_trap'
     | 'grab_trapped' = 'none';
@@ -360,6 +367,8 @@ export class ServerActor {
       if (this.carriedByKiller) out.carriedByKiller = true;
       if (this.hookedOnId) out.hookedOnId = this.hookedOnId;
       if (this.insideLockerId) out.insideLockerId = this.insideLockerId;
+      if (this.lockerCrowCount > 0) out.lockerAfkCrows = this.lockerCrowCount;
+      if (this.lockerTransition) out.lockerAction = this.lockerTransition.phase;
       if (this.trappedInId) out.trappedInId = this.trappedInId;
       if (this.hitSpeedBoostTimer > 0) out.hitSpeedBoostTimer = Math.round(this.hitSpeedBoostTimer * 100) / 100;
     } else {

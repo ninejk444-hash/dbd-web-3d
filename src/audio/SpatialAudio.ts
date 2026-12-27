@@ -2040,6 +2040,194 @@ export class SpatialAudio {
     groan.stop(now + 0.7);
   }
 
+  /**
+   * Authentic Dead by Daylight Locker Metallic Door Foley:
+   * - slow: quiet rusty hinge creak + gentle latch click (audible close range only)
+   * - fast: explosive steel cabinet bang + double-door rattle echo (loud!)
+   * - killer_open: heavy aggressive yank wide open + metallic clank
+   * - rattle: double knock when bumping into an already-occupied locker
+   */
+  playLockerDoor(
+    mode: 'slow' | 'fast' | 'killer_open' | 'rattle',
+    worldPos?: AudioVec3 | null,
+  ): void {
+    if (!this.initialized || !this.ctx || !this.sfxGain || !this.noiseBuffer || this.mixerSettings.muted) return;
+    const now = this.ctx.currentTime;
+
+    if (mode === 'slow') {
+      const dest = this.createPanner(this.sfxGain, worldPos, 2.2, 13, 1.3);
+      // Rusty steel hinge creak (subtle eerie sweep)
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(510, now + 0.18);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.44);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(760, now);
+      bp.Q.value = 8.5;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.065, now + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(dest);
+      osc.start(now);
+      osc.stop(now + 0.48);
+
+      // Soft latch click
+      const click = this.ctx.createOscillator();
+      click.type = 'triangle';
+      click.frequency.setValueAtTime(1100, now + 0.42);
+      click.frequency.exponentialRampToValueAtTime(260, now + 0.48);
+      const cg = this.ctx.createGain();
+      cg.gain.setValueAtTime(0.001, now + 0.42);
+      cg.gain.linearRampToValueAtTime(0.075, now + 0.43);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.49);
+      click.connect(cg);
+      cg.connect(dest);
+      click.start(now + 0.42);
+      click.stop(now + 0.5);
+      return;
+    }
+
+    if (mode === 'rattle') {
+      const dest = this.createPanner(this.sfxGain, worldPos, 2.5, 16, 1.2);
+      for (const offset of [0, 0.12]) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 620 + offset * 900;
+        bp.Q.value = 3.2;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.18, now + offset);
+        g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.1);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(dest);
+        src.start(now + offset, 0, 0.11);
+      }
+      return;
+    }
+
+    // Fast Slam OR Killer Heavy Yank Open
+    const isSlam = mode === 'fast';
+    const dest = this.createPanner(this.sfxGain, worldPos, 4.5, isSlam ? 42 : 30, 0.9);
+    // 1. Hollow cabinet metallic punch
+    const thud = this.ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(isSlam ? 175 : 140, now);
+    thud.frequency.exponentialRampToValueAtTime(48, now + 0.24);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(isSlam ? 0.52 : 0.36, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    thud.connect(tg);
+    tg.connect(dest);
+    thud.start(now);
+    thud.stop(now + 0.3);
+
+    // 2. Sheet-metal ring clang
+    const clang = this.ctx.createOscillator();
+    clang.type = 'square';
+    clang.frequency.setValueAtTime(isSlam ? 520 : 410, now);
+    clang.frequency.exponentialRampToValueAtTime(215, now + 0.22);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 840;
+    bp.Q.value = 4.2;
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(isSlam ? 0.22 : 0.15, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    clang.connect(bp);
+    bp.connect(cg);
+    cg.connect(dest);
+    clang.start(now);
+    clang.stop(now + 0.26);
+
+    // 3. Sharp metallic burst noise + secondary rebound clatter
+    for (const delay of isSlam ? [0, 0.28] : [0, 0.14]) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const nbp = this.ctx.createBiquadFilter();
+      nbp.type = 'bandpass';
+      nbp.frequency.value = delay === 0 ? 1150 : 720;
+      nbp.Q.value = 2.0;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(delay === 0 ? (isSlam ? 0.36 : 0.25) : 0.16, now + delay);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.18);
+      src.connect(nbp);
+      nbp.connect(ng);
+      ng.connect(dest);
+      src.start(now + delay, 0, 0.2);
+    }
+  }
+
+  /**
+   * Authentic Dead by Daylight AFK Stillness Crow raspy caw + wing flutter!
+   */
+  playStillnessCrow(crowCount = 1, worldPos?: AudioVec3 | null): void {
+    if (!this.initialized || !this.ctx || !this.sfxGain || !this.noiseBuffer || this.mixerSettings.muted) return;
+    const now = this.ctx.currentTime;
+    const dest = this.createPanner(this.sfxGain, worldPos, 4.0, 34, 1.0);
+    const caws = Math.max(1, Math.min(2, crowCount >= 3 ? 2 : 1));
+
+    for (let i = 0; i < caws; i++) {
+      const t0 = now + i * 0.26;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(760 + i * 65, t0);
+      osc.frequency.linearRampToValueAtTime(910 + i * 40, t0 + 0.06);
+      osc.frequency.exponentialRampToValueAtTime(490, t0 + 0.22);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1420, t0);
+      bp.Q.value = 3.8;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.16, t0 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.23);
+
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(dest);
+      osc.start(t0);
+      osc.stop(t0 + 0.24);
+    }
+  }
+
+  /**
+   * Faint muffled injured breathing audible only when Killer stands right next to an occupied locker (<4.5m).
+   */
+  playMuffledBreath(attenuation = 0.5, worldPos?: AudioVec3 | null): void {
+    if (!this.initialized || !this.ctx || !this.sfxGain || !this.noiseBuffer || this.mixerSettings.muted) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.05, Math.min(1, attenuation));
+    const dest = this.createPanner(this.sfxGain, worldPos, 1.2, 6.5, 1.8);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.frequency.setValueAtTime(340, now);
+    lp.Q.value = 3.2;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.08 * vol, now + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(dest);
+    src.start(now, 0.2, 0.55);
+  }
+
   private playDistantCreak(): void {
     if (!this.ctx || !this.ambienceGain) return;
     const now = this.ctx.currentTime;
