@@ -2,6 +2,7 @@ export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
 export type ParticleDensity = 'low' | 'medium' | 'high';
 export type RenderScaleOption = 0.6 | 0.75 | 0.85 | 1.0;
+export type TouchControlsMode = 'auto' | 'on' | 'off';
 export type CrouchMode = 'toggle' | 'hold';
 export type MaxFpsLimit = 30 | 60 | 120;
 
@@ -25,8 +26,11 @@ export type KeyBindings = Record<KeyAction, string>;
 
 export interface GameSettings {
   version: 2;
-  // Mouse & Camera
+  // Mouse, Touch & Camera
   mouseSensitivity: number; // 0.25..2.5 multiplier (1.0 = 0.0022 rad/px)
+  touchSensitivity: number; // 0.4..2.5 multiplier for mobile camera swipe
+  touchControlsMode: TouchControlsMode;
+  hapticFeedback: boolean;
   invertY: boolean;
   fov: number; // 60..95 degrees
   crouchMode: CrouchMode;
@@ -94,6 +98,9 @@ export const DEFAULT_KEYBINDINGS: KeyBindings = {
 export const DEFAULT_SETTINGS: GameSettings = {
   version: 2,
   mouseSensitivity: 1.0,
+  touchSensitivity: 1.15,
+  touchControlsMode: 'auto',
+  hapticFeedback: true,
   invertY: false,
   fov: 70,
   crouchMode: 'toggle',
@@ -180,6 +187,11 @@ export class SettingsManager {
       mouseSensitivity: this.clamp(
         patch.mouseSensitivity ?? this.settings.mouseSensitivity,
         0.25,
+        2.5,
+      ),
+      touchSensitivity: this.clamp(
+        patch.touchSensitivity ?? this.settings.touchSensitivity,
+        0.4,
         2.5,
       ),
       fov: Math.round(this.clamp(patch.fov ?? this.settings.fov, 60, 95)),
@@ -291,6 +303,12 @@ export class SettingsManager {
       return {
         version: 2,
         mouseSensitivity: this.clamp(Number(parsed.mouseSensitivity ?? DEFAULT_SETTINGS.mouseSensitivity), 0.25, 2.5),
+        touchSensitivity: this.clamp(Number(parsed.touchSensitivity ?? DEFAULT_SETTINGS.touchSensitivity), 0.4, 2.5),
+        touchControlsMode:
+          parsed.touchControlsMode === 'on' || parsed.touchControlsMode === 'off' || parsed.touchControlsMode === 'auto'
+            ? parsed.touchControlsMode
+            : DEFAULT_SETTINGS.touchControlsMode,
+        hapticFeedback: parsed.hapticFeedback !== undefined ? Boolean(parsed.hapticFeedback) : true,
         invertY: Boolean(parsed.invertY ?? DEFAULT_SETTINGS.invertY),
         fov: Math.round(this.clamp(Number(parsed.fov ?? DEFAULT_SETTINGS.fov), 60, 95)),
         crouchMode: parsed.crouchMode === 'hold' ? 'hold' : 'toggle',

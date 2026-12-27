@@ -8,6 +8,7 @@ import {
   type RenderScaleOption,
   type SettingsManager,
   type ShadowQuality,
+  type TouchControlsMode,
 } from '../core/SettingsManager';
 
 export type SettingsTab = 'controls' | 'audio' | 'graphics' | 'keybindings';
@@ -171,6 +172,48 @@ export class SettingsUI {
           </div>
           <div class="set-control">
             <button id="set-show-fps" class="set-toggle-btn ${s.showFps ? 'on' : ''}">${s.showFps ? 'แสดง (ON)' : 'ซ่อน (OFF)'}</button>
+          </div>
+        </div>
+
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">โหมดปุ่มสัมผัสมือถือ (Mobile Touch HUD)</div>
+            <div class="set-desc">จอยสติ๊กลอย + ปุ่มแอ็กชันสไตล์เกมมือถือ (เปิดอัตโนมัติบน Android หรือเปิดทดสอบบนคอมได้)</div>
+          </div>
+          <div class="set-control pill-toggle-group">
+            ${(
+              [
+                ['auto', 'อัตโนมัติ'],
+                ['on', 'เปิดตลอด'],
+                ['off', 'ปิด'],
+              ] as const
+            )
+              .map(
+                ([id, label]) =>
+                  `<button class="toggle-pill ${s.touchControlsMode === id ? 'active' : ''}" data-touchmode="${id}">${label}</button>`,
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">ความไวกล้องสัมผัส (Touch Look Sensitivity)</div>
+            <div class="set-desc">ปรับความเร็วการปัดนิ้วหมุนกล้องบนหน้าจอมือถือ</div>
+          </div>
+          <div class="set-control range-wrap">
+            <input id="set-touch-sens" type="range" min="0.4" max="2.5" step="0.05" value="${s.touchSensitivity.toFixed(2)}" />
+            <span id="set-touch-sens-val" class="set-val-badge">${s.touchSensitivity.toFixed(2)}x</span>
+          </div>
+        </div>
+
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">การสั่นสะเทือนมือถือ (Haptic Feedback)</div>
+            <div class="set-desc">สั่นตอบสนองเมื่อฟันโจมตี กด Skill Check หรือโต้ตอบบน Android</div>
+          </div>
+          <div class="set-control">
+            <button id="set-haptics" class="set-toggle-btn ${s.hapticFeedback ? 'on' : ''}">${s.hapticFeedback ? 'เปิด (ON)' : 'ปิด (OFF)'}</button>
           </div>
         </div>
       </div>
@@ -480,6 +523,26 @@ export class SettingsUI {
 
     this.cardEl.querySelector('#set-show-fps')?.addEventListener('click', () => {
       this.manager.update({ showFps: !this.manager.get().showFps });
+      this.render();
+    });
+
+    this.cardEl.querySelectorAll<HTMLButtonElement>('[data-touchmode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.manager.update({ touchControlsMode: btn.dataset.touchmode as TouchControlsMode });
+        this.render();
+      });
+    });
+
+    const touchSensInput = this.cardEl.querySelector<HTMLInputElement>('#set-touch-sens');
+    const touchSensVal = this.cardEl.querySelector('#set-touch-sens-val');
+    touchSensInput?.addEventListener('input', () => {
+      const val = Number(touchSensInput.value);
+      if (touchSensVal) touchSensVal.textContent = `${val.toFixed(2)}x`;
+      this.manager.update({ touchSensitivity: val });
+    });
+
+    this.cardEl.querySelector('#set-haptics')?.addEventListener('click', () => {
+      this.manager.update({ hapticFeedback: !this.manager.get().hapticFeedback });
       this.render();
     });
 

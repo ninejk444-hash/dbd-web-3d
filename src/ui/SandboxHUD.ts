@@ -1,4 +1,5 @@
 import type { BotDifficulty, GameMode, GameRole, HealthState, KillerId, MapId, MovementStance, TrialSettings } from '../core/GameConfig';
+import { isNativeMobileApp } from '../core/MobilePlatform';
 import { DEFAULT_KEYBINDINGS, formatKeyCode, type KeyBindings } from '../core/SettingsManager';
 import type { SkillCheckSnapshot, SurvivorHudCard, TrialSummary, WorldInteractable } from '../core/Types';
 import type { PerkHudStatus, TrialHudSnapshot } from '../game/TrialManager';
@@ -404,7 +405,7 @@ export class SandboxHUD {
             <span class="tile-emblem">${DBD_MENU_ICONS.loadout}</span>
             <span class="tile-text">
               <strong>ชุดอุปกรณ์ &amp; ฆาตกร (Loadout)</strong>
-              <small id="lobby-loadout-summary">4 Killers • 5 Items • 11 Perks</small>
+              <small id="lobby-loadout-summary">5 Killers • 5 Items • 11 Perks</small>
             </span>
           </button>
 
@@ -461,6 +462,11 @@ export class SandboxHUD {
         <div class="campfire-bottom-bar">
           <button id="btn-lobby-mute" class="utility-btn" title="เปิด/ปิดเสียง">${DBD_MENU_ICONS.soundOn}<span>เสียง: เปิด</span></button>
           <button id="btn-lobby-settings" class="utility-btn" title="เปิดหน้าตั้งค่าเกม">${DBD_MENU_ICONS.settings}<span>ตั้งค่า</span></button>
+          ${
+            isNativeMobileApp()
+              ? ''
+              : `<a id="btn-download-apk" class="utility-btn apk-download-btn" href="/download/AshesBeforeDawn-Android.apk" download="AshesBeforeDawn-Android.apk" title="ดาวน์โหลดไฟล์ติดตั้ง Android .APK">📱<span>โหลด APK มือถือ</span></a>`
+          }
           <span class="utility-pill">OUTLAST THE NIGHT // ASHES BEFORE DAWN 4v1</span>
         </div>
 

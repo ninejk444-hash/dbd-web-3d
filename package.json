@@ -19,13 +19,17 @@
     "preview": "vite preview --port 4174",
     "typecheck": "tsc --noEmit",
     "typecheck:server": "tsc -p server/tsconfig.json --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "android:sync": "npm run build:client && npx cap sync android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
     "three": "^0.174.0",
     "ws": "^8.23.4"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
     "@types/node": "^26.6.12",
     "@types/three": "^0.174.0",
     "@types/ws": "^8.18.2",

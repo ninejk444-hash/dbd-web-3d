@@ -3,6 +3,12 @@ import { SpatialAudio } from '../audio/SpatialAudio';
 import { EventBus } from '../core/EventBus';
 import { GAME_CONFIG, type GameMode, type GameRole, type MapId, type TrialSettings } from '../core/GameConfig';
 import { InputManager } from '../core/InputManager';
+import {
+  registerNativeBackHandler,
+  requestMobileLandscapeFullscreen,
+  setHapticsEnabled,
+  shouldShowTouchHud,
+} from '../core/MobilePlatform';
 import { type GameSettings, type MaxFpsLimit, SettingsManager } from '../core/SettingsManager';
 import type { PalletEntity, WorldInteractable } from '../core/Types';
 import { CharacterAssetManager } from '../engine/CharacterAssetManager';
@@ -16,6 +22,7 @@ import { TUTORIAL_DRILL_BY_ID, type TutorialDrillId } from '../progression/Tutor
 import { BloodwebUI } from '../ui/BloodwebUI';
 import { LoadingScreenUI } from '../ui/LoadingScreenUI';
 import { LoadoutUI } from '../ui/LoadoutUI';
+import { MobileTouchHUD } from '../ui/MobileTouchHUD';
 import { ModelStudioUI } from '../ui/ModelStudioUI';
 import { MultiplayerLobbyUI } from '../ui/MultiplayerLobbyUI';
 import { SandboxHUD } from '../ui/SandboxHUD';
@@ -51,6 +58,8 @@ export class Game {
   private audio: SpatialAudio;
   private assetManager: CharacterAssetManager;
   private hud: SandboxHUD;
+  private mobileHud: MobileTouchHUD;
+  private unsubscribeNativeBack!: () => void;
   private studioUI: ModelStudioUI;
   private loadoutUI: LoadoutUI;
   private bloodwebUI: BloodwebUI;
@@ -93,6 +102,8 @@ export class Game {
     this.renderEngine.applyMapTheme(getMapLayout('blackforge').theme);
 
     this.input = new InputManager(this.renderEngine.renderer.domElement, this.eventBus);
+    this.mobileHud = new MobileTouchHUD(uiRoot, this.input);
+    this.unsubscribeNativeBack = registerNativeBackHandler(() => this.handleNativeBackButton());
 
     // Sandbox & Model Studio character controller (also holds loaded .glb/.fbx templates!)
     this.sandboxPlayer = new PlayerController(
@@ -371,6 +382,8 @@ export class Game {
       fov: s.fov,
     });
     this.input.applySettings(s);
+    setHapticsEnabled(s.hapticFeedback);
+    this.mobileHud.setEnabled(shouldShowTouchHud(s.touchControlsMode));
     this.audio.applyMixerSettings({
       masterVolume: s.masterVolume,
       sfxVolume: s.sfxVolume,
@@ -745,6 +758,7 @@ export class Game {
     this.audio.setWorldAmbienceActive(true);
     this.audio.setSoundtrackMood('silent');
     this.input.setActive(true);
+    requestMobileLandscapeFullscreen();
     this.hud.setMode('playing', true);
     this.input.requestPointerLock();
     this.hud.setPointerLocked(this.input.isPointerLocked(), true);
@@ -759,6 +773,7 @@ export class Game {
     this.audio.setWorldAmbienceActive(true);
     this.audio.setSoundtrackMood('silent');
     this.input.setActive(true);
+    requestMobileLandscapeFullscreen();
     this.hud.setMode('playing', true);
     this.input.requestPointerLock();
     this.hud.setPointerLocked(this.input.isPointerLocked(), true);
@@ -1095,6 +1110,7 @@ export class Game {
 
     const cmd = this.input.consumeCommand();
     const shouldRender3D = this.uiMode === 'playing' || this.uiMode === 'studio';
+    this.mobileHud.setPlaying(this.uiMode === 'playing');
     if (shouldRender3D) {
       this.renderEngine.updateAtmosphere(dt, this.elapsed);
     }
@@ -1117,6 +1133,7 @@ export class Game {
           visualInfo.isCustomModel ? 'GLB/FBX จริง' : 'Fallback 18-Joint',
           visualInfo.isCustomModel,
         );
+        this.mobileHud.updateFromTrial(snap, true);
       }
 
       if (snap.summary && !this.summaryShown) {
@@ -1150,6 +1167,7 @@ export class Game {
           visualInfo.isCustomModel ? 'GLB/FBX จริง' : 'Fallback 18-Joint',
           visualInfo.isCustomModel,
         );
+        this.mobileHud.updateFromTrial(snap, false);
 
         if (snap.summary && !this.summaryShown) {
           this.summaryShown = true;
@@ -1194,6 +1212,10 @@ export class Game {
         isCustomModel: visualInfo.isCustomModel,
         nearby: this.nearestInteractable,
       });
+      this.mobileHud.updateFromSandbox(
+        this.sandboxPlayer.state.role,
+        this.nearestInteractable?.labelTh ?? null,
+      );
     }
 
     if (shouldRender3D) {
@@ -1201,8 +1223,38 @@ export class Game {
     }
   };
 
+  private handleNativeBackButton(): boolean {
+    if (this.settingsUI.isOpen()) {
+      this.settingsUI.close();
+      return true;
+    }
+    if (this.loadoutUI.isOpen()) {
+      this.loadoutUI.close();
+      return true;
+    }
+    if (this.bloodwebUI.isOpen()) {
+      this.bloodwebUI.close();
+      return true;
+    }
+    if (this.mpLobbyUI.isModalOpen()) {
+      this.mpLobbyUI.close();
+      return true;
+    }
+    if (this.uiMode === 'studio') {
+      this.closeModelStudio();
+      return true;
+    }
+    if (this.uiMode === 'playing') {
+      this.pauseToMenu();
+      return true;
+    }
+    return false;
+  }
+
   dispose(): void {
     cancelAnimationFrame(this.rafId);
+    this.unsubscribeNativeBack();
+    this.mobileHud.dispose();
     window.removeEventListener('pointerdown', this.handleFirstAudioUnlock);
     window.removeEventListener('keydown', this.handleFirstAudioUnlock);
     this.uiRootEl.removeEventListener('pointerover', this.handleUiPointerOver);

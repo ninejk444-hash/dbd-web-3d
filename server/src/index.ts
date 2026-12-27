@@ -23,6 +23,7 @@ const PROJECT_ROOT =
     ? path.resolve(__dirname, '..')
     : path.resolve(__dirname, '..', '..');
 const DIST_DIR = path.resolve(PROJECT_ROOT, 'dist');
+const RELEASES_DIR = path.resolve(PROJECT_ROOT, 'releases');
 const PUBLIC_MODELS_DIR = path.resolve(PROJECT_ROOT, 'public', 'models');
 const DIST_MODELS_DIR = path.resolve(DIST_DIR, 'models');
 const HAS_BUILT_CLIENT = fs.existsSync(path.join(DIST_DIR, 'index.html'));
@@ -49,6 +50,8 @@ const MIME_TYPES: Record<string, string> = {
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
   '.txt': 'text/plain; charset=utf-8',
+  '.apk': 'application/vnd.android.package-archive',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
 function scanModelDir(rootDir: string, relativePrefix = ''): string[] {
@@ -161,6 +164,28 @@ const httpServer = http.createServer((req, res) => {
     const files = scanModelDir(targetDir);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ files }));
+    return;
+  }
+
+  if (urlPath === '/download/AshesBeforeDawn-Android.apk' && (method === 'GET' || method === 'HEAD')) {
+    const apkPath = path.join(RELEASES_DIR, 'AshesBeforeDawn-Android.apk');
+    if (!fs.existsSync(apkPath)) {
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'APK not built on this server yet' }));
+      return;
+    }
+    const stat = fs.statSync(apkPath);
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.android.package-archive',
+      'Content-Length': stat.size,
+      'Content-Disposition': 'attachment; filename="AshesBeforeDawn-Android.apk"',
+      'Cache-Control': 'no-cache',
+    });
+    if (method === 'HEAD') {
+      res.end();
+      return;
+    }
+    fs.createReadStream(apkPath).pipe(res);
     return;
   }
 

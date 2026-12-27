@@ -1,4 +1,5 @@
 import type { GameRole } from '../core/GameConfig';
+import { DEFAULT_NATIVE_SERVER_URL, isNativeMobileApp } from '../core/MobilePlatform';
 import type { AnyPerkId, PlayerLoadout } from '../perks/PerksData';
 import type { PerkTier } from '../progression/ProgressionManager';
 import type {
@@ -39,14 +40,23 @@ const PLAYER_NAME_STORAGE_KEY = 'dbd_web3d_mp_player_name_v1';
 export function getDefaultServerUrl(): string {
   try {
     const saved = localStorage.getItem(SERVER_URL_STORAGE_KEY);
-    if (saved && saved.trim()) return saved.trim();
+    if (saved && saved.trim()) {
+      // If running inside a native Android APK, ignore stale localhost URLs and connect straight to cloud!
+      const isLocalSaved = /^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(saved.trim());
+      if (!(isNativeMobileApp() && isLocalSaved)) {
+        return saved.trim();
+      }
+    }
   } catch {
     // Ignore storage errors
+  }
+  if (isNativeMobileApp()) {
+    return DEFAULT_NATIVE_SERVER_URL;
   }
   if (typeof window !== 'undefined') {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     // Same-origin /ws works on Vite dev proxy (5174 -> 3001), unified production server (PORT), and HTTPS cloud hosts!
-    if (window.location.host) {
+    if (window.location.host && window.location.protocol !== 'capacitor:') {
       return `${proto}//${window.location.host}/ws`;
     }
     const host = window.location.hostname || 'localhost';

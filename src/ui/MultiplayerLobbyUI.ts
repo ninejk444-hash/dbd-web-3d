@@ -1,4 +1,5 @@
 import type { BotDifficulty, GameRole, KillerId, MapId } from '../core/GameConfig';
+import { CLOUD_SERVER_PRESETS } from '../core/MobilePlatform';
 import { ITEM_BY_ID } from '../items/ItemsData';
 import { KILLER_BY_ID, KILLERS_LIST } from '../killers/KillersData';
 import type { ConnectionStatus, MultiplayerClient } from '../net/MultiplayerClient';
@@ -186,7 +187,12 @@ export class MultiplayerLobbyUI {
           </div>
           <div class="mp-field mp-field-url">
             <label for="mp-server-url">เซิร์ฟเวอร์ (WEBSOCKET REALM URL)</label>
-            <input id="mp-server-url" type="text" value="${escapeHtml(this.net.getServerUrl())}" placeholder="ws://localhost:3001/ws" />
+            <input id="mp-server-url" type="text" value="${escapeHtml(this.net.getServerUrl())}" placeholder="wss://dbd-web-3d-1.onrender.com/ws" />
+            <div class="mp-preset-chips">
+              ${CLOUD_SERVER_PRESETS.map(
+                (p) => `<button type="button" class="mp-preset-chip" data-server-url="${p.url}">${p.labelTh}</button>`,
+              ).join('')}
+            </div>
           </div>
           <button id="btn-mp-connect" class="mini-btn primary mp-connect-btn">เชื่อมต่อ</button>
           <div id="mp-status-pill" class="mp-status-pill disconnected">OFFLINE</div>
@@ -363,6 +369,14 @@ export class MultiplayerLobbyUI {
 
     this.connectBtn.addEventListener('click', () => {
       this.net.connect(this.urlInput.value, this.nameInput.value);
+    });
+    this.backdropEl.querySelectorAll<HTMLButtonElement>('.mp-preset-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const url = chip.dataset.serverUrl;
+        if (!url) return;
+        this.urlInput.value = url;
+        this.net.connect(url, this.nameInput.value);
+      });
     });
     this.nameInput.addEventListener('change', () => {
       this.net.setPlayerName(this.nameInput.value);
