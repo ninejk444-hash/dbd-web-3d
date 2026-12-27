@@ -297,7 +297,6 @@ export class SandboxHUD {
         <div class="campfire-menu-column">
           <div class="campfire-brand">
             <div class="brand-title-row">
-              <span class="brand-tally-mark">${DBD_MENU_ICONS.tally5}</span>
               <div class="brand-kicker">ASHES BEFORE DAWN</div>
             </div>
             <div id="lobby-brand-sub" class="brand-sub">BLACKFORGE FOUNDRY • 3 MAPS • ${counts.generators} GENS • ${counts.hooks} HOOKS • ${counts.pallets} PALLETS</div>
