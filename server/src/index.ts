@@ -170,8 +170,11 @@ const httpServer = http.createServer((req, res) => {
   if (urlPath === '/download/AshesBeforeDawn-Android.apk' && (method === 'GET' || method === 'HEAD')) {
     const apkPath = path.join(RELEASES_DIR, 'AshesBeforeDawn-Android.apk');
     if (!fs.existsSync(apkPath)) {
-      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: 'APK not built on this server yet' }));
+      res.writeHead(302, {
+        Location: 'https://github.com/ninejk444-hash/dbd-web-3d/raw/main/releases/AshesBeforeDawn-Android.apk',
+        'Cache-Control': 'no-cache',
+      });
+      res.end();
       return;
     }
     const stat = fs.statSync(apkPath);
