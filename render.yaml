@@ -2,6 +2,7 @@ services:
   - type: web
     name: dbd-web-3d
     runtime: node
+    region: singapore
     plan: free
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start

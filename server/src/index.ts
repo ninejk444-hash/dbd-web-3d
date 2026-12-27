@@ -10,7 +10,7 @@ const PORT = Number(process.env.PORT ?? 3001);
 const HOST = process.env.HOST ?? '0.0.0.0';
 const MAX_PAYLOAD_BYTES = 24 * 1024;
 const MAX_CLIENTS = Number(process.env.MAX_CLIENTS ?? 400);
-const HEARTBEAT_INTERVAL_MS = 25_000;
+const HEARTBEAT_INTERVAL_MS = 15_000;
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '')
   .split(',')
   .map((s) => s.trim())
@@ -179,6 +179,8 @@ interface AliveWebSocket extends WebSocket {
 const wss = new WebSocketServer({
   server: httpServer,
   maxPayload: MAX_PAYLOAD_BYTES,
+  // Disable per-message zlib deflate to avoid CPU stalls on shared cloud vCPUs & keep p99 latency flat
+  perMessageDeflate: false,
   verifyClient: (info, cb) => {
     if (wss.clients.size >= MAX_CLIENTS) {
       cb(false, 503, 'Server full');
@@ -192,8 +194,15 @@ const wss = new WebSocketServer({
   },
 });
 
-wss.on('connection', (rawWs: WebSocket) => {
+wss.on('connection', (rawWs: WebSocket, req) => {
   const ws = rawWs as AliveWebSocket;
+  // Disable Nagle's algorithm (TCP_NODELAY) immediately — eliminates 40-200ms artificial packet coalescing lag!
+  try {
+    req.socket?.setNoDelay?.(true);
+    req.socket?.setKeepAlive?.(true, 10_000);
+  } catch {
+    // Ignore on non-TCP mock sockets
+  }
   ws.isAlive = true;
   ws.on('pong', () => {
     ws.isAlive = true;
@@ -206,6 +215,7 @@ wss.on('connection', (rawWs: WebSocket) => {
       ws.send(JSON.stringify(msg));
     }
   };
+  const getBufferedAmount = (): number => (ws.readyState === WebSocket.OPEN ? ws.bufferedAmount : 0);
 
   const client: ConnectedClient = {
     id: clientId,
@@ -213,6 +223,7 @@ wss.on('connection', (rawWs: WebSocket) => {
     name: `Player-${nextClientSeq - 1}`,
     roomCode: null,
     send,
+    getBufferedAmount,
     lastChatMs: 0,
   };
 

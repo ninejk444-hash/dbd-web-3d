@@ -300,7 +300,7 @@ export class ServerActor {
   }
 
   toNetState(): NetActorState {
-    return {
+    const out: NetActorState = {
       id: this.id,
       name: this.name,
       role: this.role,
@@ -318,71 +318,102 @@ export class ServerActor {
       anim: this.palletDropAnimTimer > 0 ? 'pallet_drop' : this.activeAnim,
       health: this.health,
       hookStages: this.hookStages,
-      hookStageTimer: Math.round(this.hookStageTimer * 100) / 100,
-      bleedoutTimer: Math.round(this.bleedoutTimer * 100) / 100,
-      recoverProgress: Math.round(this.recoverProgress * 1000) / 1000,
-      healProgress: Math.round(this.healProgress * 1000) / 1000,
-      wiggleProgress: Math.round(this.wiggleProgress * 1000) / 1000,
-      antiCampProgress: Math.round(this.antiCampProgress * 1000) / 1000,
-      hookAttemptProgress: Math.round(this.hookAttemptProgress * 1000) / 1000,
-      sacrificeTimer: Math.round(this.sacrificeTimer * 100) / 100,
       equippedItem: this.equippedItem,
-      itemCharges: Math.round(this.itemCharges * 100) / 100,
-      itemMaxCharges: this.itemMaxCharges,
       perks: this.perks,
-      exhaustedTimer: Math.round(this.exhaustedTimer * 10) / 10,
-      sprintBoostTimer: Math.round(this.sprintBoostTimer * 10) / 10,
-      enduranceTimer: Math.round(this.enduranceTimer * 10) / 10,
-      mangledTimer: Math.round(this.mangledTimer * 10) / 10,
-      blindProgress: Math.round(this.blindProgress * 100) / 100,
-      blindTimer: Math.round(this.blindTimer * 100) / 100,
-      flashlightActive: this.flashlightActive,
-      flashlightAimYaw: Math.round(this.flashlightAimYaw * 1000) / 1000,
-      mapChanneling: this.mapChanneling,
-      keyChanneling: this.keyChanneling,
-      carriedByKiller: this.carriedByKiller,
-      carryingSurvivorId: this.carryingSurvivorId,
-      hookedOnId: this.hookedOnId,
-      insideLockerId: this.insideLockerId,
-      trappedInId: this.trappedInId,
-      hitSpeedBoostTimer: Math.round(this.hitSpeedBoostTimer * 100) / 100,
-      attackLungeTimer: Math.round(this.attackLungeTimer * 100) / 100,
-      attackCooldownTimer: Math.round(this.attackCooldownTimer * 100) / 100,
-      stunTimer: Math.round(this.stunTimer * 100) / 100,
-      actionLockTimer: Math.round(this.actionLockTimer * 100) / 100,
-      actionLockKind: this.actionLockKind,
-      inChase: this.inChase,
-      bloodlustTier: this.bloodlustTier,
-      activityLabel: this.activityLabel,
-      trapsCarried: this.trapsCarried,
-      trapPlaceProgress: Math.round(this.trapPlaceProgress * 100) / 100,
-      trapperHasteTimer: Math.round(this.trapperHasteTimer * 100) / 100,
-      isCloaked: this.isCloaked,
-      cloakChannelProgress: Math.round(this.cloakChannelProgress * 100) / 100,
-      cloakChannelTarget: this.cloakChannelTarget,
-      uncloakBoostTimer: Math.round(this.uncloakBoostTimer * 100) / 100,
-      hatchets: this.hatchets,
-      hatchetMax: this.hatchetMax,
-      hatchetWindup: Math.round(this.hatchetWindup * 100) / 100,
-      hatchetWinding: this.hatchetWinding,
-      chainsawCharge: Math.round(this.chainsawCharge * 100) / 100,
-      chainsawSprinting: this.chainsawSprinting,
-      overdriveCharge: Math.round(this.overdriveCharge * 100) / 100,
-      overdriveTimer: Math.round(this.overdriveTimer * 10) / 10,
-      chainsawBumpTimer: Math.round(this.chainsawBumpTimer * 100) / 100,
-      chainsawBumpDuration: Math.round(this.chainsawBumpDuration * 100) / 100,
-      powerCooldownTimer: Math.round(this.powerCooldownTimer * 100) / 100,
-      powerCooldownDuration: Math.round(this.powerCooldownDuration * 100) / 100,
-      powerCooldownKind: this.powerCooldownKind,
-      blinkCharges: this.blinkCharges,
-      blinkMaxCharges: this.blinkMaxCharges,
-      blinkCharge: Math.round(this.blinkCharge * 100) / 100,
-      blinkCharging: this.blinkCharging,
-      blinkTraveling: this.blinkTraveling,
-      blinkChainTimer: Math.round(this.blinkChainTimer * 100) / 100,
-      blinkFatigueTimer: Math.round(this.blinkFatigueTimer * 100) / 100,
-      blinkFatigueDuration: Math.round(this.blinkFatigueDuration * 100) / 100,
-      blinkUsedCount: this.blinkUsedCount,
     };
+
+    if (this.inChase) out.inChase = true;
+    if (this.activityLabel) out.activityLabel = this.activityLabel;
+    if (this.actionLockTimer > 0) {
+      out.actionLockTimer = Math.round(this.actionLockTimer * 100) / 100;
+      out.actionLockKind = this.actionLockKind;
+    }
+    if (this.stunTimer > 0) out.stunTimer = Math.round(this.stunTimer * 100) / 100;
+
+    if (this.role === 'survivor') {
+      if (this.health === 'hooked' || this.hookStages > 0) {
+        out.hookStageTimer = Math.round(this.hookStageTimer * 100) / 100;
+      }
+      if (this.health === 'dying' || this.bleedoutTimer < GAME_CONFIG.DYING_BLEEDOUT_SECONDS) {
+        out.bleedoutTimer = Math.round(this.bleedoutTimer * 100) / 100;
+      }
+      if (this.recoverProgress > 0) out.recoverProgress = Math.round(this.recoverProgress * 1000) / 1000;
+      if (this.healProgress > 0) out.healProgress = Math.round(this.healProgress * 1000) / 1000;
+      if (this.wiggleProgress > 0) out.wiggleProgress = Math.round(this.wiggleProgress * 1000) / 1000;
+      if (this.antiCampProgress > 0) out.antiCampProgress = Math.round(this.antiCampProgress * 1000) / 1000;
+      if (this.hookAttemptProgress > 0) out.hookAttemptProgress = Math.round(this.hookAttemptProgress * 1000) / 1000;
+      if (this.sacrificeTimer > 0) out.sacrificeTimer = Math.round(this.sacrificeTimer * 100) / 100;
+      if (this.equippedItem !== 'none') {
+        out.itemCharges = Math.round(this.itemCharges * 100) / 100;
+        out.itemMaxCharges = this.itemMaxCharges;
+      }
+      if (this.exhaustedTimer > 0) out.exhaustedTimer = Math.round(this.exhaustedTimer * 10) / 10;
+      if (this.sprintBoostTimer > 0) out.sprintBoostTimer = Math.round(this.sprintBoostTimer * 10) / 10;
+      if (this.enduranceTimer > 0) out.enduranceTimer = Math.round(this.enduranceTimer * 10) / 10;
+      if (this.mangledTimer > 0) out.mangledTimer = Math.round(this.mangledTimer * 10) / 10;
+      if (this.flashlightActive) {
+        out.flashlightActive = true;
+        out.flashlightAimYaw = Math.round(this.flashlightAimYaw * 1000) / 1000;
+      }
+      if (this.mapChanneling) out.mapChanneling = true;
+      if (this.keyChanneling) out.keyChanneling = true;
+      if (this.carriedByKiller) out.carriedByKiller = true;
+      if (this.hookedOnId) out.hookedOnId = this.hookedOnId;
+      if (this.insideLockerId) out.insideLockerId = this.insideLockerId;
+      if (this.trappedInId) out.trappedInId = this.trappedInId;
+      if (this.hitSpeedBoostTimer > 0) out.hitSpeedBoostTimer = Math.round(this.hitSpeedBoostTimer * 100) / 100;
+    } else {
+      // Killer-only combat & power fields (only serialize the active killer's specific power!)
+      if (this.carryingSurvivorId) out.carryingSurvivorId = this.carryingSurvivorId;
+      if (this.blindProgress > 0) out.blindProgress = Math.round(this.blindProgress * 100) / 100;
+      if (this.blindTimer > 0) out.blindTimer = Math.round(this.blindTimer * 100) / 100;
+      if (this.attackLungeTimer > 0) out.attackLungeTimer = Math.round(this.attackLungeTimer * 100) / 100;
+      if (this.attackCooldownTimer > 0) out.attackCooldownTimer = Math.round(this.attackCooldownTimer * 100) / 100;
+      if (this.bloodlustTier > 0) out.bloodlustTier = this.bloodlustTier;
+      if (this.powerCooldownTimer > 0) {
+        out.powerCooldownTimer = Math.round(this.powerCooldownTimer * 100) / 100;
+        out.powerCooldownDuration = Math.round(this.powerCooldownDuration * 100) / 100;
+        out.powerCooldownKind = this.powerCooldownKind;
+      }
+
+      if (this.killerId === 'trapper') {
+        out.trapsCarried = this.trapsCarried;
+        if (this.trapPlaceProgress > 0) out.trapPlaceProgress = Math.round(this.trapPlaceProgress * 100) / 100;
+        if (this.trapperHasteTimer > 0) out.trapperHasteTimer = Math.round(this.trapperHasteTimer * 100) / 100;
+      } else if (this.killerId === 'wraith') {
+        if (this.isCloaked) out.isCloaked = true;
+        if (this.cloakChannelProgress > 0) out.cloakChannelProgress = Math.round(this.cloakChannelProgress * 100) / 100;
+        if (this.cloakChannelTarget) out.cloakChannelTarget = this.cloakChannelTarget;
+        if (this.uncloakBoostTimer > 0) out.uncloakBoostTimer = Math.round(this.uncloakBoostTimer * 100) / 100;
+      } else if (this.killerId === 'huntress') {
+        out.hatchets = this.hatchets;
+        out.hatchetMax = this.hatchetMax;
+        if (this.hatchetWindup > 0) out.hatchetWindup = Math.round(this.hatchetWindup * 100) / 100;
+        if (this.hatchetWinding) out.hatchetWinding = true;
+      } else if (this.killerId === 'hillbilly') {
+        if (this.chainsawCharge > 0) out.chainsawCharge = Math.round(this.chainsawCharge * 100) / 100;
+        if (this.chainsawSprinting) out.chainsawSprinting = true;
+        if (this.overdriveCharge > 0) out.overdriveCharge = Math.round(this.overdriveCharge * 100) / 100;
+        if (this.overdriveTimer > 0) out.overdriveTimer = Math.round(this.overdriveTimer * 10) / 10;
+        if (this.chainsawBumpTimer > 0) {
+          out.chainsawBumpTimer = Math.round(this.chainsawBumpTimer * 100) / 100;
+          out.chainsawBumpDuration = Math.round(this.chainsawBumpDuration * 100) / 100;
+        }
+      } else if (this.killerId === 'nurse') {
+        out.blinkCharges = this.blinkCharges;
+        out.blinkMaxCharges = this.blinkMaxCharges;
+        if (this.blinkCharge > 0) out.blinkCharge = Math.round(this.blinkCharge * 100) / 100;
+        if (this.blinkCharging) out.blinkCharging = true;
+        if (this.blinkTraveling) out.blinkTraveling = true;
+        if (this.blinkChainTimer > 0) out.blinkChainTimer = Math.round(this.blinkChainTimer * 100) / 100;
+        if (this.blinkFatigueTimer > 0) {
+          out.blinkFatigueTimer = Math.round(this.blinkFatigueTimer * 100) / 100;
+          out.blinkFatigueDuration = Math.round(this.blinkFatigueDuration * 100) / 100;
+        }
+        if (this.blinkUsedCount > 0) out.blinkUsedCount = this.blinkUsedCount;
+      }
+    }
+
+    return out;
   }
 }

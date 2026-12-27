@@ -1092,3 +1092,109 @@ test('Authentic DBD Power Limitations & Cooldowns for ALL 5 Killers', () => {
     assert.ok(nurse.blinkFatigueTimer >= 2.5, `Expected ~3.0s Fatigue after 1-Blink Hit, got ${nurse.blinkFatigueTimer}`);
   }
 });
+
+test('Online Netcode Stability: Delta Snapshots, Slim Payloads, TCP Backpressure & Reconnect Seq Reset', () => {
+  // 1. Delta Snapshot compression drastically shrinks intermediate frames & sends only mutated world entities
+  const sim = makeSim({ killerId: 'trapper' });
+  const full = sim.buildScopedSnapshotForClient('cli_surv')!;
+  assert.equal(full.snapshot.isDelta, false, 'First snapshot must be a full world keyframe');
+  assert.ok(full.snapshot.generators.length >= 7);
+  assert.ok(full.snapshot.pallets.length >= 10);
+
+  // Confirm slim actor serialization omits unrelated Killer power fields from Survivor actors
+  const survActor = full.snapshot.actors.find((a) => a.id === 'surv_1')!;
+  assert.equal('chainsawCharge' in survActor, false, 'Survivor actor must omit unused Hillbilly fields');
+  assert.equal('blinkCharges' in survActor, false, 'Survivor actor must omit unused Nurse fields');
+
+  // Next tick with zero world changes -> delta frame must omit unchanged interactables & shrink payload by >50%!
+  const deltaIdle = sim.buildScopedSnapshotForClient('cli_surv')!;
+  assert.equal(deltaIdle.snapshot.isDelta, true, 'Second snapshot must be a delta frame');
+  assert.equal(deltaIdle.snapshot.generators.length, 0, 'Unchanged generators omitted in delta');
+  assert.equal(deltaIdle.snapshot.pallets.length, 0, 'Unchanged pallets omitted in delta');
+  assert.equal(deltaIdle.snapshot.hooks.length, 0, 'Unchanged hooks omitted in delta');
+  assert.equal(deltaIdle.snapshot.lockers.length, 0, 'Unchanged lockers omitted in delta');
+
+  const fullBytes = JSON.stringify(full.snapshot).length;
+  const deltaBytes = JSON.stringify(deltaIdle.snapshot).length;
+  assert.ok(
+    deltaBytes < fullBytes * 0.55,
+    `Delta snapshot (${deltaBytes}B) should be <55% of full snapshot (${fullBytes}B)`,
+  );
+
+  // Mutating 1 pallet sends ONLY that 1 pallet in the next delta frame!
+  const mapPallets = (sim as unknown as { map: { pallets: Array<{ id: string; state: string }> } }).map.pallets;
+  mapPallets[0].state = 'dropped';
+  const deltaMutated = sim.buildScopedSnapshotForClient('cli_surv')!;
+  assert.equal(deltaMutated.snapshot.pallets.length, 1);
+  assert.equal(deltaMutated.snapshot.pallets[0].id, mapPallets[0].id);
+  assert.equal(deltaMutated.snapshot.pallets[0].state, 'dropped');
+
+  // 2. Reconnect resets monotonic input sequence so freshly reconnected client (seq=1) is never silently dropped!
+  sim.receiveInput('cli_surv', {
+    seq: 500, yaw: 0.4, pitch: 0, moveForward: 1, moveRight: 0,
+    sprint: true, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  assert.equal(sim.survivors[0].lastProcessedInputSeq, 500);
+  sim.takeOverWithBot('cli_surv');
+  const reclaimed = sim.reclaimFromBot('cli_surv', 'cli_surv_rejoined', 'HumanSurv');
+  assert.ok(reclaimed);
+  assert.equal(sim.survivors[0].lastProcessedInputSeq, 0, 'Reconnect must reset lastProcessedInputSeq to 0');
+  sim.receiveInput('cli_surv_rejoined', {
+    seq: 1, yaw: 1.2, pitch: 0, moveForward: 1, moveRight: 0,
+    sprint: true, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+  });
+  assert.equal(sim.survivors[0].lastProcessedInputSeq, 1, 'Reconnected client seq=1 input must be accepted immediately');
+
+  // 3. RoomManager TCP Backpressure skips redundant snapshots when socket buffer is clogged WITHOUT dropping events!
+  const rm = new RoomManager();
+  let simulatedBufferBytes = 0;
+  const sent: ServerToClientMessage[] = [];
+  const client: ConnectedClient = {
+    id: 'bp_host',
+    reconnectToken: 'tok_bp',
+    name: 'SlowWiFi',
+    roomCode: null,
+    send: (msg) => sent.push(msg),
+    getBufferedAmount: () => simulatedBufferBytes,
+    lastChatMs: 0,
+  };
+  rm.registerClient(client);
+  rm.handleMessage(client, {
+    type: 'create_room',
+    playerName: 'SlowWiFi',
+    settings: { difficulty: 'normal', genRepairSeconds: 60, botBackfill: true, isPublic: true },
+    loadout: DEFAULT_LOADOUT,
+    perkTiers: {},
+    preferredRole: 'survivor',
+  });
+  rm.handleMessage(client, { type: 'start_match' });
+
+  const internalRooms = (rm as unknown as { rooms: Map<string, { sim: ServerTrialSimulation | null }> }).rooms;
+  const room = internalRooms.get(client.roomCode!)!;
+  const broadcast = (rm as unknown as { broadcastSnapshots: (r: unknown, forceFull?: boolean) => void }).broadcastSnapshots.bind(rm);
+
+  const countBefore = sent.filter((m) => m.type === 'state_snapshot').length;
+  // Simulate congested TCP socket (> 32 KB) and emit a queued event on the sim
+  simulatedBufferBytes = 64 * 1024;
+  (room.sim as unknown as { emitToastAll: (msg: string, dur?: number) => void }).emitToastAll('Important Event!', 2.0);
+  broadcast(room, false);
+  assert.equal(
+    sent.filter((m) => m.type === 'state_snapshot').length,
+    countBefore,
+    'Congested client must skip non-forced snapshot to prevent TCP bufferbloat',
+  );
+
+  // Once buffer drains, next snapshot delivers the preserved event!
+  simulatedBufferBytes = 0;
+  broadcast(room, false);
+  const snaps = sent.filter((m) => m.type === 'state_snapshot');
+  assert.equal(snaps.length, countBefore + 1);
+  const lastSnap = snaps[snaps.length - 1];
+  assert.ok(
+    lastSnap.type === 'state_snapshot' &&
+      lastSnap.events.some((e) => e.type === 'toast' && e.message === 'Important Event!'),
+    'Events queued during backpressure skip must be preserved and delivered when buffer drains',
+  );
+
+  rm.dispose();
+});

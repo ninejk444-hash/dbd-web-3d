@@ -37,6 +37,7 @@ export interface ConnectedClient {
   name: string;
   roomCode: string | null;
   send: (msg: ServerToClientMessage) => void;
+  getBufferedAmount?: () => number;
   lastChatMs: number;
   controlWindowStartMs?: number;
   controlCountInWindow?: number;
@@ -63,6 +64,7 @@ interface GameRoom {
   sim: ServerTrialSimulation | null;
   simInterval: ReturnType<typeof setInterval> | null;
   lastStepTimeMs: number;
+  physicsAccumSec: number;
   snapshotAccumSec: number;
   createdAtMs: number;
   lastActivityMs: number;
@@ -144,6 +146,9 @@ function sanitizeRoomSettings(raw?: Partial<RoomSettings>, base?: RoomSettings):
 const MAX_ROOMS = 80;
 const IDLE_ROOM_TTL_MS = 30 * 60 * 1000;
 const RECONNECT_GRACE_MS = 25 * 1000;
+const FIXED_SIM_STEP_SEC = 1 / 30;
+const SNAPSHOT_INTERVAL_SEC = 1 / 20; // Crisp 20 Hz delta-compressed world snapshots
+const BACKPRESSURE_SKIP_BYTES = 32 * 1024; // Skip redundant snapshots if socket send buffer exceeds 32 KB (prevents bufferbloat!)
 
 interface ReconnectReservation {
   oldClientId: string;
@@ -334,6 +339,7 @@ export class RoomManager {
       sim: null,
       simInterval: null,
       lastStepTimeMs: 0,
+      physicsAccumSec: 0,
       snapshotAccumSec: 0,
       createdAtMs: now,
       lastActivityMs: now,
@@ -658,7 +664,7 @@ export class RoomManager {
       if (payload) {
         this.broadcastRoomState(room);
         client.send({ type: 'match_start', payload });
-        const scoped = room.sim.buildScopedSnapshotForClient(client.id);
+        const scoped = room.sim.buildScopedSnapshotForClient(client.id, true);
         if (scoped) {
           client.send({ type: 'state_snapshot', snapshot: scoped.snapshot, events: scoped.events });
         }
@@ -822,11 +828,12 @@ export class RoomManager {
       }
     }
 
-    // Broadcast initial snapshot immediately so clients render frame 1 right away
-    this.broadcastSnapshots(room);
+    // Broadcast initial full keyframe snapshot immediately so clients render frame 1 right away
+    this.broadcastSnapshots(room, true);
 
-    // Run 30 Hz authoritative physics loop, broadcast snapshots at 20 Hz!
+    // Run drift-compensated 30 Hz physics, broadcasting delta-compressed snapshots at steady 20 Hz!
     room.lastStepTimeMs = Date.now();
+    room.physicsAccumSec = 0;
     room.snapshotAccumSec = 0;
     room.simInterval = setInterval(() => this.tickRoom(room), 33);
   }
@@ -838,11 +845,34 @@ export class RoomManager {
     }
 
     const now = Date.now();
-    const dt = Math.min(0.05, Math.max(0.005, (now - room.lastStepTimeMs) / 1000));
+    // Clamp elapsed frame delta to 100ms to prevent death-spirals under shared cloud vCPU throttling
+    const elapsedSec = Math.min(0.1, Math.max(0.005, (now - room.lastStepTimeMs) / 1000));
     room.lastStepTimeMs = now;
+    room.physicsAccumSec += elapsedSec;
 
     try {
-      room.sim.step(dt);
+      let steps = 0;
+      if (room.physicsAccumSec < FIXED_SIM_STEP_SEC) {
+        // Direct step when timer fires slightly early or when invoked synchronously in unit tests
+        const stepDt = room.physicsAccumSec;
+        room.physicsAccumSec = 0;
+        room.sim.step(stepDt);
+        room.snapshotAccumSec += stepDt;
+      } else {
+        while (room.physicsAccumSec >= FIXED_SIM_STEP_SEC && steps < 3) {
+          room.physicsAccumSec -= FIXED_SIM_STEP_SEC;
+          room.sim.step(FIXED_SIM_STEP_SEC);
+          room.snapshotAccumSec += FIXED_SIM_STEP_SEC;
+          steps++;
+          if (!room.sim || room.phase !== 'playing' || room.sim.finished) {
+            break;
+          }
+        }
+        // Drop extreme leftover accumulator if server was frozen > 100ms
+        if (room.physicsAccumSec > FIXED_SIM_STEP_SEC) {
+          room.physicsAccumSec = 0;
+        }
+      }
     } catch (err) {
       console.error(`[RoomManager] Simulation error in room ${room.roomCode}:`, err);
       this.stopRoomSimulation(room);
@@ -858,20 +888,27 @@ export class RoomManager {
       return;
     }
 
-    room.snapshotAccumSec += dt;
-
-    if (room.snapshotAccumSec >= 0.05 || room.sim.finished) {
-      room.snapshotAccumSec = 0;
-      this.broadcastSnapshots(room);
+    if (room.snapshotAccumSec >= SNAPSHOT_INTERVAL_SEC || room.sim.finished) {
+      room.snapshotAccumSec = Math.max(0, room.snapshotAccumSec - SNAPSHOT_INTERVAL_SEC);
+      if (room.snapshotAccumSec > SNAPSHOT_INTERVAL_SEC) {
+        room.snapshotAccumSec = 0;
+      }
+      this.broadcastSnapshots(room, false);
     }
   }
 
-  private broadcastSnapshots(room: GameRoom): void {
+  private broadcastSnapshots(room: GameRoom, forceFull = false): void {
     if (!room.sim) return;
     for (const member of room.members.values()) {
       const cli = this.clients.get(member.clientId);
       if (!cli) continue;
-      const scoped = room.sim.buildScopedSnapshotForClient(member.clientId);
+      // Backpressure protection: if a client's TCP send queue is clogged, skip intermediate state snapshots
+      // WITHOUT draining their queued events (so sounds/toasts/hooks are preserved and bufferbloat never builds!)
+      const buffered = cli.getBufferedAmount?.() ?? 0;
+      if (!forceFull && !room.sim.finished && buffered > BACKPRESSURE_SKIP_BYTES) {
+        continue;
+      }
+      const scoped = room.sim.buildScopedSnapshotForClient(member.clientId, forceFull);
       if (scoped) {
         cli.send({
           type: 'state_snapshot',
@@ -883,7 +920,7 @@ export class RoomManager {
   }
 
   private handleMatchFinished(room: GameRoom, endPayloads: Map<string, NetMatchEndPayload>): void {
-    this.broadcastSnapshots(room);
+    this.broadcastSnapshots(room, true);
     this.stopRoomSimulation(room);
     room.phase = 'summary';
 

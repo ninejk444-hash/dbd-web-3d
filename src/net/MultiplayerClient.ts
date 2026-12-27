@@ -16,6 +16,7 @@ import type {
 } from './NetProtocol';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+export type ConnectionQuality = 'good' | 'fair' | 'poor';
 
 export interface MultiplayerListeners {
   onStatusChange?: (status: ConnectionStatus, detail?: string) => void;
@@ -93,6 +94,9 @@ export class MultiplayerClient {
   private clientId: string | null = null;
   private currentRoom: RoomStateSnapshot | null = null;
   private pingMs = 0;
+  private lastRttMs = 0;
+  private jitterMs = 0;
+  private lastServerActivityMs = 0;
   private pingIntervalId: number | null = null;
   private reconnectToken: string | null = null;
   private pendingReconnectToken: string | null = null;
@@ -100,7 +104,10 @@ export class MultiplayerClient {
   private intentionalDisconnect = false;
   private reconnectAttempts = 0;
   private reconnectTimerId: number | null = null;
-  private readonly reconnectDelaysMs = [1200, 2500, 4000, 6000];
+  // Faster initial recovery retries (all 5 attempts fit comfortably inside the server's 25s grace window!)
+  private readonly reconnectDelaysMs = [450, 1000, 2000, 3500, 5000];
+  private static readonly MAX_INPUT_BUFFER_BYTES = 16 * 1024;
+  private static readonly STALE_WATCHDOG_MS = 8500;
 
   subscribe(listener: MultiplayerListeners): () => void {
     this.listeners.add(listener);
@@ -123,6 +130,17 @@ export class MultiplayerClient {
 
   getPingMs(): number {
     return this.pingMs;
+  }
+
+  getJitterMs(): number {
+    return this.jitterMs;
+  }
+
+  getConnectionQuality(): ConnectionQuality {
+    if (this.pingMs <= 0) return 'good';
+    if (this.pingMs <= 95 && this.jitterMs <= 22) return 'good';
+    if (this.pingMs <= 190 && this.jitterMs <= 50) return 'fair';
+    return 'poor';
   }
 
   getServerUrl(): string {
@@ -179,6 +197,7 @@ export class MultiplayerClient {
         if (this.ws !== ws) return;
         hadConnectionError = false;
         this.reconnectAttempts = 0;
+        this.lastServerActivityMs = performance.now();
         this.setStatus('connected', `เชื่อมต่อ ${this.serverUrl} แล้ว`);
         if (this.pendingReconnectToken) {
           this.send({
@@ -194,6 +213,7 @@ export class MultiplayerClient {
 
       ws.addEventListener('message', (ev) => {
         if (this.ws !== ws) return;
+        this.lastServerActivityMs = performance.now();
         this.handleRawMessage(String(ev.data ?? ''));
       });
 
@@ -285,11 +305,22 @@ export class MultiplayerClient {
 
   private startPingLoop(): void {
     this.stopPingLoop();
+    this.lastServerActivityMs = performance.now();
     this.send({ type: 'ping', clientTime: performance.now() });
     this.pingIntervalId = window.setInterval(() => {
-      if (this.status === 'connected') {
-        this.send({ type: 'ping', clientTime: performance.now() });
+      if (this.status !== 'connected' || !this.ws) return;
+      const now = performance.now();
+      // Stale connection watchdog: if server goes completely silent for >8.5s (half-open mobile/Wi-Fi drop),
+      // force-close immediately so fast auto-reconnect reclaims the actor within the 25s grace window!
+      if (this.lastServerActivityMs > 0 && now - this.lastServerActivityMs > MultiplayerClient.STALE_WATCHDOG_MS) {
+        try {
+          this.ws.close(4000, 'Stale connection watchdog');
+        } catch {
+          // Ignore
+        }
+        return;
       }
+      this.send({ type: 'ping', clientTime: now });
     }, 2000);
   }
 
@@ -363,7 +394,14 @@ export class MultiplayerClient {
         for (const l of this.listeners) l.onMatchEnd?.(msg.payload);
         break;
       case 'pong': {
-        const rtt = Math.max(1, Math.round(performance.now() - msg.clientTime));
+        const rawRtt = performance.now() - msg.clientTime;
+        if (!Number.isFinite(rawRtt) || rawRtt < 0 || rawRtt > 15_000) break;
+        const rtt = Math.max(1, Math.round(rawRtt));
+        if (this.lastRttMs > 0) {
+          const delta = Math.abs(rtt - this.lastRttMs);
+          this.jitterMs = Math.round(this.jitterMs * 0.75 + delta * 0.25);
+        }
+        this.lastRttMs = rtt;
         this.pingMs = this.pingMs === 0 ? rtt : Math.round(this.pingMs * 0.7 + rtt * 0.3);
         for (const l of this.listeners) l.onPingUpdate?.(this.pingMs);
         break;
@@ -466,6 +504,9 @@ export class MultiplayerClient {
   }
 
   sendInput(input: NetInputPacket): void {
+    // Upstream backpressure guard: skip redundant continuous input frames if browser WebSocket buffer is congested
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (this.ws.bufferedAmount > MultiplayerClient.MAX_INPUT_BUFFER_BYTES) return;
     this.send({ type: 'input', input });
   }
 

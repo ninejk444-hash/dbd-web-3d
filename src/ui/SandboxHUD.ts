@@ -1192,7 +1192,13 @@ export class SandboxHUD {
     const isSurvivor = snap.playerRole === 'survivor';
     const kDef = KILLER_BY_ID[snap.killerId];
     if (snap.onlineInfo) {
-      const pingStr = snap.onlineInfo.pingMs > 0 ? `${snap.onlineInfo.pingMs}ms` : '...';
+      const qIcon =
+        snap.onlineInfo.quality === 'poor' ? '🔴' : snap.onlineInfo.quality === 'fair' ? '🟡' : '🟢';
+      const jitterPart =
+        typeof snap.onlineInfo.jitterMs === 'number' && snap.onlineInfo.jitterMs > 0
+          ? ` ±${snap.onlineInfo.jitterMs}ms`
+          : '';
+      const pingStr = snap.onlineInfo.pingMs > 0 ? `${qIcon} ${snap.onlineInfo.pingMs}ms${jitterPart}` : '...';
       this.modePillEl.textContent = `ONLINE 4v1 // ROOM ${snap.onlineInfo.roomCode} • ${snap.onlineInfo.humanCount}/5 • ${pingStr}`;
       this.modePillEl.classList.add('online-pill');
     } else {

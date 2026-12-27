@@ -560,7 +560,11 @@ export class MultiplayerLobbyUI {
   private renderConnectionBar(): void {
     this.statusPillEl.className = `mp-status-pill ${this.status}`;
     if (this.status === 'connected') {
-      const pingText = this.pingMs > 0 ? ` • ${this.pingMs}ms` : '';
+      const jitter = this.net.getJitterMs();
+      const q = this.net.getConnectionQuality();
+      const qIcon = q === 'poor' ? '🔴' : q === 'fair' ? '🟡' : '🟢';
+      const jitterText = jitter > 0 ? ` ±${jitter}ms` : '';
+      const pingText = this.pingMs > 0 ? ` • ${qIcon} ${this.pingMs}ms${jitterText}` : '';
       this.statusPillEl.textContent = `CONNECTED${pingText}`;
       this.connectBtn.textContent = 'เชื่อมใหม่';
     } else if (this.status === 'connecting') {

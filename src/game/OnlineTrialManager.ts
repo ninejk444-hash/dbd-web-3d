@@ -4,12 +4,18 @@ import { GAME_CONFIG, type GameRole, type KillerId } from '../core/GameConfig';
 import type { ParticleDensity } from '../core/SettingsManager';
 import type {
   BearTrapEntity,
+  ChestEntity,
+  ExitGateEntity,
   GeneratorEntity,
   HatchetProjectile,
   HatchSpotEntity,
+  HookEntity,
+  LockerEntity,
+  PalletEntity,
   PlayerCommand,
   SkillCheckSnapshot,
   TrialSummary,
+  WindowEntity,
 } from '../core/Types';
 import type { CharacterAssetManager, LoadedCharacterAsset } from '../engine/CharacterAssetManager';
 import {
@@ -51,14 +57,29 @@ import {
 import type { KillerPowerHud, PerkHudStatus, TrialHudSnapshot } from './TrialManager';
 import { VisualEffects } from './VisualEffects';
 
+interface RemotePoseSample {
+  recvMs: number;
+  x: number;
+  y: number;
+  z: number;
+  facingYaw: number;
+  flashlightYaw: number;
+}
+
 interface ActorInterpTrack {
-  prevPos: THREE.Vector3;
   targetPos: THREE.Vector3;
-  prevFacingYaw: number;
   targetFacingYaw: number;
   targetFlashlightYaw: number;
-  alpha: number;
-  intervalSec: number;
+  samples: RemotePoseSample[];
+}
+
+interface PredictedInputRecord {
+  seq: number;
+  dt: number;
+  yaw: number;
+  moveForward: number;
+  moveRight: number;
+  speed: number;
 }
 
 const EMPTY_SKILLCHECK: SkillCheckSnapshot = {
@@ -99,13 +120,23 @@ export class OnlineTrialManager {
   private spectateIndex = 0;
   private killerViewModel: KillerViewModelBundle;
 
-  // World dynamic synced meshes
+  // World dynamic synced meshes + O(1) lookup indices (eliminates O(N) .find() scans on every snapshot!)
   private bearTraps = new Map<string, BearTrapEntity>();
   private hatchets = new Map<string, HatchetProjectile>();
+  private genById = new Map<string, GeneratorEntity>();
+  private palletById = new Map<string, PalletEntity>();
+  private windowById = new Map<string, WindowEntity>();
+  private hookById = new Map<string, HookEntity>();
+  private gateById = new Map<string, ExitGateEntity>();
+  private lockerById = new Map<string, LockerEntity>();
+  private chestById = new Map<string, ChestEntity>();
 
-  // Latest authoritative world snapshot state
+  // Latest authoritative world snapshot state + adaptive jitter-buffered interpolation timing
   private lastSnap: NetWorldSnapshot | null = null;
   private lastSnapReceivedAtMs = 0;
+  private smoothedSnapIntervalMs = 50;
+  private snapJitterMs = 8;
+  private interpDelayMs = 78;
   private activeHatch: HatchSpotEntity | null = null;
   private scoreFeed: ScoreFeedEvent[] = [];
   private nextScoreEventId = 1;
@@ -115,10 +146,16 @@ export class OnlineTrialManager {
   private auraDebugOverride = false;
   private initialLocalItem: import('../items/ItemsData').SurvivorItemId | null = null;
 
-  // Input streaming & reconciliation
+  // Input streaming & true authoritative prediction / reconciliation (zero rubber-banding at high ping!)
   private inputSeq = 1;
   private inputSendAccum = 0;
   private lastSentButtons = '';
+  private lastSentYaw = 0;
+  private lastSentPitch = 0;
+  private pendingInputs: PredictedInputRecord[] = [];
+  private localSimPos = new THREE.Vector3();
+  private localVisualError = new THREE.Vector3();
+  private localReconcilePosTemp = new THREE.Vector3();
 
   // Camera & audio temps
   private animClock = 0;
@@ -165,6 +202,7 @@ export class OnlineTrialManager {
       this.scene.add(this.blinkReticle.group);
     }
 
+    this.indexMapInteractables();
     this.resetWorldInteractables();
     this.spawnActorsFromMeta(assetManager, customSurvivorTemplate, customKillerTemplate);
 
@@ -172,6 +210,23 @@ export class OnlineTrialManager {
       onSnapshot: (snap, events) => this.handleServerSnapshot(snap, events),
       onMatchEnd: (payload) => this.handleServerMatchEnd(payload),
     });
+  }
+
+  private indexMapInteractables(): void {
+    this.genById.clear();
+    for (const g of this.map.generators) this.genById.set(g.id, g);
+    this.palletById.clear();
+    for (const p of this.map.pallets) this.palletById.set(p.id, p);
+    this.windowById.clear();
+    for (const w of this.map.windows) this.windowById.set(w.id, w);
+    this.hookById.clear();
+    for (const h of this.map.hooks) this.hookById.set(h.id, h);
+    this.gateById.clear();
+    for (const g of this.map.exitGates) this.gateById.set(g.id, g);
+    this.lockerById.clear();
+    for (const l of this.map.lockers) this.lockerById.set(l.id, l);
+    this.chestById.clear();
+    for (const c of this.map.chests) this.chestById.set(c.id, c);
   }
 
   private resetWorldInteractables(): void {
@@ -290,19 +345,19 @@ export class OnlineTrialManager {
         this.survivors.push(actor);
       }
 
+      const nowMs = performance.now();
       this.actorById.set(actor.id, actor);
       this.interpTracks.set(actor.id, {
-        prevPos: spawn.clone(),
         targetPos: spawn.clone(),
-        prevFacingYaw: 0,
         targetFacingYaw: 0,
         targetFlashlightYaw: 0,
-        alpha: 1,
-        intervalSec: 0.05,
+        samples: [{ recvMs: nowMs, x: spawn.x, y: spawn.y, z: spawn.z, facingYaw: 0, flashlightYaw: 0 }],
       });
 
       if (actor.id === this.startPayload.localActorId) {
         this.localActor = actor;
+        this.localSimPos.copy(spawn);
+        this.localVisualError.set(0, 0, 0);
       }
     }
   }
@@ -342,14 +397,18 @@ export class OnlineTrialManager {
   // =========================================================================
   private handleServerSnapshot(snap: NetWorldSnapshot, events: NetGameEvent[]): void {
     const nowMs = performance.now();
-    const measuredInterval =
-      this.lastSnapReceivedAtMs > 0
-        ? Math.max(0.03, Math.min(0.18, (nowMs - this.lastSnapReceivedAtMs) / 1000))
-        : 0.05;
+    if (this.lastSnapReceivedAtMs > 0) {
+      const rawDeltaMs = Math.max(15, Math.min(240, nowMs - this.lastSnapReceivedAtMs));
+      const deviation = Math.abs(rawDeltaMs - this.smoothedSnapIntervalMs);
+      this.smoothedSnapIntervalMs = this.smoothedSnapIntervalMs * 0.85 + rawDeltaMs * 0.15;
+      this.snapJitterMs = this.snapJitterMs * 0.82 + deviation * 0.18;
+      // Adaptive interpolation buffer: absorbs network jitter smoothly without adding unnecessary delay!
+      this.interpDelayMs = Math.max(65, Math.min(165, this.smoothedSnapIntervalMs + this.snapJitterMs * 1.6 + 14));
+    }
     this.lastSnapReceivedAtMs = nowMs;
     this.lastSnap = snap;
 
-    // 1. Apply Actor States + Update Interpolation Targets
+    // 1. Apply Actor States + Authoritative Reconciliation (Local) + Jitter-Buffered Samples (Remote)
     for (const s of snap.actors) {
       const actor = this.actorById.get(s.id);
       if (!actor) continue;
@@ -361,39 +420,119 @@ export class OnlineTrialManager {
       if (isLocal) {
         track.targetPos.set(s.x, s.y, s.z);
         track.targetFacingYaw = s.facingYaw;
-        track.targetFlashlightYaw = s.flashlightAimYaw;
-        // Snap immediately on big discontinuities (vault / hook / carry / trap / initial spawn)
-        const err = Math.hypot(actor.position.x - s.x, actor.position.z - s.z);
-        if (
-          err > 1.8 ||
-          s.carriedByKiller ||
+        track.targetFlashlightYaw = s.flashlightAimYaw ?? 0;
+
+        // Drop all predicted inputs already acknowledged by the authoritative server
+        const ackSeq = snap.lastProcessedInputSeq ?? 0;
+        while (this.pendingInputs.length > 0 && this.pendingInputs[0].seq <= ackSeq) {
+          this.pendingInputs.shift();
+        }
+
+        const forcedSnap =
+          Boolean(s.carriedByKiller) ||
           s.health === 'hooked' ||
           Boolean(s.insideLockerId) ||
           Boolean(s.trappedInId) ||
-          s.anim === 'vault'
-        ) {
-          actor.position.set(s.x, s.y, s.z);
+          s.anim === 'vault' ||
+          Boolean(s.blinkTraveling) ||
+          Boolean(s.chainsawSprinting) ||
+          (s.attackLungeTimer ?? 0) > 0 ||
+          (s.actionLockTimer ?? 0) > 0 ||
+          (s.stunTimer ?? 0) > 0;
+
+        if (forcedSnap) {
+          this.pendingInputs.length = 0;
+          const jumpDist = Math.hypot(this.localSimPos.x - s.x, this.localSimPos.z - s.z);
+          if (jumpDist > 1.6) {
+            this.localVisualError.set(0, 0, 0);
+          } else {
+            this.localVisualError.set(
+              this.localSimPos.x + this.localVisualError.x - s.x,
+              this.localSimPos.y + this.localVisualError.y - s.y,
+              this.localSimPos.z + this.localVisualError.z - s.z,
+            );
+          }
+          this.localSimPos.set(s.x, s.y, s.z);
+          actor.position.copy(this.localSimPos).add(this.localVisualError);
+        } else {
+          // True Client-Side Reconciliation: start from authoritative server pose and replay ONLY unacknowledged inputs!
+          const reconciled = this.localReconcilePosTemp.set(s.x, s.y, s.z);
+          const radius = actor.role === 'killer' ? GAME_CONFIG.KILLER_RADIUS : GAME_CONFIG.SURVIVOR_RADIUS;
+          const height = actor.role === 'killer' ? GAME_CONFIG.KILLER_HEIGHT : GAME_CONFIG.SURVIVOR_HEIGHT;
+          for (let i = 0; i < this.pendingInputs.length; i++) {
+            const p = this.pendingInputs[i];
+            if (p.speed <= 0.01 || p.dt <= 0) continue;
+            const sinY = Math.sin(p.yaw);
+            const cosY = Math.cos(p.yaw);
+            let mx = -sinY * p.moveForward + cosY * p.moveRight;
+            let mz = -cosY * p.moveForward - sinY * p.moveRight;
+            const mag = Math.hypot(mx, mz);
+            if (mag > 0.01) {
+              mx /= mag;
+              mz /= mag;
+              reconciled.x += mx * p.speed * p.dt;
+              reconciled.z += mz * p.speed * p.dt;
+              this.collision.resolveMovement(reconciled, radius, height);
+            }
+          }
+
+          const errX = this.localSimPos.x - reconciled.x;
+          const errY = this.localSimPos.y - reconciled.y;
+          const errZ = this.localSimPos.z - reconciled.z;
+          const errDist = Math.hypot(errX, errZ);
+
+          if (errDist > 2.8) {
+            // Hard teleport / major server correction (e.g., Nurse Blink landing or initial spawn)
+            this.localSimPos.copy(reconciled);
+            this.localVisualError.set(0, 0, 0);
+            actor.position.copy(this.localSimPos);
+          } else if (errDist > 0.06 || Math.abs(errY) > 0.05) {
+            // Smooth visual absorption — NEVER fights local walking speed or snaps harshly!
+            this.localVisualError.x += errX;
+            this.localVisualError.y += errY;
+            this.localVisualError.z += errZ;
+            const visMag = Math.hypot(this.localVisualError.x, this.localVisualError.z);
+            if (visMag > 1.5) {
+              const scale = 1.5 / visMag;
+              this.localVisualError.x *= scale;
+              this.localVisualError.z *= scale;
+            }
+            this.localSimPos.copy(reconciled);
+          }
         }
       } else {
-        track.prevPos.copy(actor.position);
         track.targetPos.set(s.x, s.y, s.z);
-        track.prevFacingYaw = actor.facingYaw;
         track.targetFacingYaw = s.facingYaw;
-        track.targetFlashlightYaw = s.flashlightAimYaw;
-        track.alpha = 0;
-        track.intervalSec = measuredInterval;
-        // Snap remote actor if teleported (e.g., hooked/unhooked/spawned)
-        if (track.prevPos.distanceTo(track.targetPos) > 4.5) {
-          actor.position.copy(track.targetPos);
-          track.prevPos.copy(track.targetPos);
-          track.alpha = 1;
+        track.targetFlashlightYaw = s.flashlightAimYaw ?? 0;
+
+        const prevSample = track.samples.length > 0 ? track.samples[track.samples.length - 1] : null;
+        const jump = prevSample ? Math.hypot(prevSample.x - s.x, prevSample.z - s.z) : 0;
+        const sample: RemotePoseSample = {
+          recvMs: nowMs,
+          x: s.x,
+          y: s.y,
+          z: s.z,
+          facingYaw: s.facingYaw,
+          flashlightYaw: s.flashlightAimYaw ?? 0,
+        };
+        if (jump > 4.5) {
+          // Teleport discontinuity (Nurse Blink / Hooked / Unhooked / Locker hide): reset buffer cleanly!
+          track.samples.length = 0;
+          track.samples.push(sample);
+          actor.position.set(s.x, s.y, s.z);
+          actor.facingYaw = s.facingYaw;
+        } else {
+          track.samples.push(sample);
+          if (track.samples.length > 8) {
+            track.samples.shift();
+          }
         }
       }
     }
 
-    // 2. Apply World Interactables (Generators, Pallets, Windows, Hooks, Exit Gates, Lockers, Chests, Hatch)
+    // 2. Apply World Interactables via O(1) lookup maps (supports both full keyframes and compact delta snapshots!)
     for (const gs of snap.generators) {
-      const g = this.map.generators.find((x) => x.id === gs.id);
+      const g = this.genById.get(gs.id);
       if (!g) continue;
       const becameCompleted = g.state !== 'completed' && gs.state === 'completed';
       g.state = gs.state;
@@ -419,24 +558,25 @@ export class OnlineTrialManager {
     }
 
     for (const ps of snap.pallets) {
-      const p = this.map.pallets.find((x) => x.id === ps.id);
+      const p = this.palletById.get(ps.id);
       if (!p) continue;
+      const stateChanged = p.state !== ps.state;
       p.state = ps.state;
       p.plankGroup.visible = ps.state !== 'broken';
-      if (p.colliderId) {
+      if (stateChanged && p.colliderId) {
         this.collision.setBoxEnabled(p.colliderId, ps.state === 'dropped');
       }
     }
 
     for (const ws of snap.windows) {
-      const w = this.map.windows.find((x) => x.id === ws.id);
+      const w = this.windowById.get(ws.id);
       if (!w) continue;
       w.state = ws.state;
       w.blockedTimer = ws.blockedTimer;
     }
 
     for (const hs of snap.hooks) {
-      const h = this.map.hooks.find((x) => x.id === hs.id);
+      const h = this.hookById.get(hs.id);
       if (!h) continue;
       h.state = hs.state;
       h.occupantId = hs.occupantId;
@@ -447,11 +587,12 @@ export class OnlineTrialManager {
     }
 
     for (const es of snap.exitGates) {
-      const gate = this.map.exitGates.find((x) => x.id === es.id);
+      const gate = this.gateById.get(es.id);
       if (!gate) continue;
+      const stateChanged = gate.state !== es.state;
       gate.state = es.state;
       gate.progress = es.progress;
-      if (gate.doorColliderId) {
+      if (stateChanged && gate.doorColliderId) {
         this.collision.setBoxEnabled(gate.doorColliderId, es.state !== 'open');
       }
       if (es.state === 'open') {
@@ -464,7 +605,7 @@ export class OnlineTrialManager {
     }
 
     for (const ls of snap.lockers) {
-      const l = this.map.lockers.find((x) => x.id === ls.id);
+      const l = this.lockerById.get(ls.id);
       if (!l) continue;
       l.state = ls.state;
       l.occupantId = ls.occupantId;
@@ -472,7 +613,7 @@ export class OnlineTrialManager {
     }
 
     for (const cs of snap.chests) {
-      const c = this.map.chests.find((x) => x.id === cs.id);
+      const c = this.chestById.get(cs.id);
       if (!c) continue;
       c.state = cs.state;
       c.searchProgress = cs.searchProgress;
@@ -584,72 +725,74 @@ export class OnlineTrialManager {
     }
     actor.health = s.health;
     actor.hookStages = s.hookStages;
-    actor.hookStageTimer = s.hookStageTimer;
-    actor.bleedoutTimer = s.bleedoutTimer;
-    actor.recoverProgress = s.recoverProgress;
-    actor.healProgress = s.healProgress;
-    actor.wiggleProgress = s.wiggleProgress;
-    actor.antiCampProgress = s.antiCampProgress;
+    actor.hookStageTimer = s.hookStageTimer ?? GAME_CONFIG.HOOK_STAGE_DURATION_SECONDS;
+    actor.bleedoutTimer = s.bleedoutTimer ?? GAME_CONFIG.DYING_BLEEDOUT_SECONDS;
+    actor.recoverProgress = s.recoverProgress ?? 0;
+    actor.healProgress = s.healProgress ?? 0;
+    actor.wiggleProgress = s.wiggleProgress ?? 0;
+    actor.antiCampProgress = s.antiCampProgress ?? 0;
     actor.hookAttemptProgress = s.hookAttemptProgress ?? 0;
     actor.sacrificeTimer = s.sacrificeTimer ?? 0;
     actor.equippedItem = s.equippedItem;
-    actor.itemCharges = s.itemCharges;
-    actor.itemMaxCharges = s.itemMaxCharges;
+    actor.itemCharges = s.itemCharges ?? 0;
+    actor.itemMaxCharges = s.itemMaxCharges ?? 0;
     actor.perks = [...s.perks];
-    actor.exhaustedTimer = s.exhaustedTimer;
-    actor.sprintBoostTimer = s.sprintBoostTimer;
-    actor.enduranceTimer = s.enduranceTimer;
-    actor.mangledTimer = s.mangledTimer;
-    actor.blindProgress = s.blindProgress;
-    actor.blindTimer = s.blindTimer;
-    actor.flashlightActive = s.flashlightActive;
-    actor.flashlightAimYaw = s.flashlightAimYaw;
-    actor.mapChanneling = s.mapChanneling;
-    actor.keyChanneling = s.keyChanneling;
-    actor.carriedByKiller = s.carriedByKiller;
-    actor.carryingSurvivorId = s.carryingSurvivorId;
-    actor.hookedOnId = s.hookedOnId;
-    actor.insideLockerId = s.insideLockerId;
-    actor.trappedInId = s.trappedInId;
-    if (typeof s.hitSpeedBoostTimer === 'number') {
-      actor.hitSpeedBoostTimer = s.hitSpeedBoostTimer;
-    }
-    actor.attackLungeTimer = s.attackLungeTimer;
-    if (s.attackCooldownTimer > prevAttackCd + 0.15) {
-      actor.attackHitLanded = s.attackCooldownTimer > GAME_CONFIG.ATTACK_MISS_COOLDOWN + 0.2;
-    } else if (s.attackLungeTimer > 0) {
+    actor.exhaustedTimer = s.exhaustedTimer ?? 0;
+    actor.sprintBoostTimer = s.sprintBoostTimer ?? 0;
+    actor.enduranceTimer = s.enduranceTimer ?? 0;
+    actor.mangledTimer = s.mangledTimer ?? 0;
+    actor.blindProgress = s.blindProgress ?? 0;
+    actor.blindTimer = s.blindTimer ?? 0;
+    actor.flashlightActive = Boolean(s.flashlightActive);
+    actor.flashlightAimYaw = s.flashlightAimYaw ?? 0;
+    actor.mapChanneling = Boolean(s.mapChanneling);
+    actor.keyChanneling = Boolean(s.keyChanneling);
+    actor.carriedByKiller = Boolean(s.carriedByKiller);
+    actor.carryingSurvivorId = s.carryingSurvivorId ?? null;
+    actor.hookedOnId = s.hookedOnId ?? null;
+    actor.insideLockerId = s.insideLockerId ?? null;
+    actor.trappedInId = s.trappedInId ?? null;
+    actor.hitSpeedBoostTimer = s.hitSpeedBoostTimer ?? 0;
+    const attackLunge = s.attackLungeTimer ?? 0;
+    const attackCd = s.attackCooldownTimer ?? 0;
+    actor.attackLungeTimer = attackLunge;
+    if (attackCd > prevAttackCd + 0.15) {
+      actor.attackHitLanded = attackCd > GAME_CONFIG.ATTACK_MISS_COOLDOWN + 0.2;
+    } else if (attackLunge > 0) {
       actor.attackHitLanded = false;
     }
-    actor.attackCooldownTimer = s.attackCooldownTimer;
-    actor.stunTimer = s.stunTimer;
-    if (s.actionLockTimer > prevActionLock + 0.12) {
-      actor.actionLockTotalDuration = Math.max(0.35, s.actionLockTimer);
+    actor.attackCooldownTimer = attackCd;
+    actor.stunTimer = s.stunTimer ?? 0;
+    const actionLock = s.actionLockTimer ?? 0;
+    if (actionLock > prevActionLock + 0.12) {
+      actor.actionLockTotalDuration = Math.max(0.35, actionLock);
     }
-    actor.actionLockTimer = s.actionLockTimer;
-    actor.actionLockKind = s.actionLockKind;
-    actor.inChase = s.inChase;
-    actor.bloodlustTier = s.bloodlustTier;
-    actor.activityLabel = s.activityLabel;
+    actor.actionLockTimer = actionLock;
+    actor.actionLockKind = s.actionLockKind ?? 'none';
+    actor.inChase = Boolean(s.inChase);
+    actor.bloodlustTier = s.bloodlustTier ?? 0;
+    actor.activityLabel = s.activityLabel ?? '';
 
-    actor.trapsCarried = s.trapsCarried;
-    actor.trapPlaceProgress = s.trapPlaceProgress;
+    actor.trapsCarried = s.trapsCarried ?? 0;
+    actor.trapPlaceProgress = s.trapPlaceProgress ?? 0;
     actor.trapperHasteTimer = s.trapperHasteTimer ?? 0;
-    actor.isCloaked = s.isCloaked;
-    actor.cloakChannelProgress = s.cloakChannelProgress;
-    actor.cloakChannelTarget = s.cloakChannelTarget;
-    actor.uncloakBoostTimer = s.uncloakBoostTimer;
-    actor.hatchets = s.hatchets;
-    if (actor.id === this.localActor.id && actor.role === 'killer' && actor.killerId === 'huntress' && s.hatchets < prevHatchets) {
+    actor.isCloaked = Boolean(s.isCloaked);
+    actor.cloakChannelProgress = s.cloakChannelProgress ?? 0;
+    actor.cloakChannelTarget = s.cloakChannelTarget ?? null;
+    actor.uncloakBoostTimer = s.uncloakBoostTimer ?? 0;
+    const nextHatchets = s.hatchets ?? 0;
+    actor.hatchets = nextHatchets;
+    if (actor.id === this.localActor.id && actor.role === 'killer' && actor.killerId === 'huntress' && nextHatchets < prevHatchets) {
       this.camFeel.triggerHatchetRecoil();
     }
-    actor.hatchetMax = s.hatchetMax;
-    actor.hatchetWindup = s.hatchetWindup;
-    actor.hatchetWinding = s.hatchetWinding;
-    actor.chainsawCharge = s.chainsawCharge;
-    actor.chainsawSprinting = s.chainsawSprinting;
-    actor.overdriveCharge = s.overdriveCharge;
-    actor.overdriveTimer = s.overdriveTimer;
-    actor.chainsawBumpTimer = s.chainsawBumpTimer;
+    actor.hatchetMax = s.hatchetMax ?? 0;
+    actor.hatchetWindup = s.hatchetWindup ?? 0;
+    actor.hatchetWinding = Boolean(s.hatchetWinding);
+    actor.chainsawCharge = s.chainsawCharge ?? 0;
+    actor.chainsawSprinting = Boolean(s.chainsawSprinting);
+    actor.overdriveCharge = s.overdriveCharge ?? 0;
+    actor.overdriveTimer = s.overdriveTimer ?? 0;
+    actor.chainsawBumpTimer = s.chainsawBumpTimer ?? 0;
     actor.chainsawBumpDuration = s.chainsawBumpDuration ?? 2.5;
     actor.powerCooldownTimer = s.powerCooldownTimer ?? 0;
     actor.powerCooldownDuration = s.powerCooldownDuration ?? 0.5;
@@ -958,16 +1101,34 @@ export class OnlineTrialManager {
       const maxP = this.localActor.role === 'killer' ? 1.15 : 0.45;
       this.localActor.pitch = Math.max(minP, Math.min(maxP, this.localActor.pitch));
 
-      // Stream input packets to server at 30 Hz (or immediately on button press/release!)
+      // Smart adaptive input streaming: 20 Hz when moving/aiming, instant on button edge or fast turn, 4 Hz idle keepalive
       const btnSig = `${localCmd.moveForward},${localCmd.moveRight},${localCmd.sprint},${localCmd.crouch},${localCmd.interact},${localCmd.secondaryAction},${localCmd.useItem},${localCmd.attack}`;
+      const isActiveInput =
+        localCmd.moveForward !== 0 ||
+        localCmd.moveRight !== 0 ||
+        localCmd.interact ||
+        localCmd.secondaryAction ||
+        localCmd.useItem ||
+        localCmd.attack;
+      const aimMoved =
+        Math.abs(this.localActor.yaw - this.lastSentYaw) > 0.035 ||
+        Math.abs(this.localActor.pitch - this.lastSentPitch) > 0.035;
+      const targetInterval = isActiveInput || aimMoved ? 1 / 20 : 0.25;
       this.inputSendAccum += dt;
-      if (this.inputSendAccum >= 1 / 30 || btnSig !== this.lastSentButtons) {
+
+      const predictedSpeed = this.computeLocalPredictedSpeed(localCmd);
+      if (this.inputSendAccum >= targetInterval || btnSig !== this.lastSentButtons) {
         this.inputSendAccum = 0;
         this.lastSentButtons = btnSig;
+        const qYaw = Math.round(this.localActor.yaw * 1000) / 1000;
+        const qPitch = Math.round(this.localActor.pitch * 1000) / 1000;
+        this.lastSentYaw = qYaw;
+        this.lastSentPitch = qPitch;
+        const seq = this.inputSeq++;
         const pkt: NetInputPacket = {
-          seq: this.inputSeq++,
-          yaw: this.localActor.yaw,
-          pitch: this.localActor.pitch,
+          seq,
+          yaw: qYaw,
+          pitch: qPitch,
           moveForward: localCmd.moveForward,
           moveRight: localCmd.moveRight,
           sprint: localCmd.sprint,
@@ -978,13 +1139,25 @@ export class OnlineTrialManager {
           attack: localCmd.attack,
         };
         this.net.sendInput(pkt);
+        this.pendingInputs.push({
+          seq,
+          dt: 0,
+          yaw: qYaw,
+          moveForward: localCmd.moveForward,
+          moveRight: localCmd.moveRight,
+          speed: predictedSpeed,
+        });
+        if (this.pendingInputs.length > 75) {
+          this.pendingInputs.shift();
+        }
       }
 
-      // Lightweight local movement prediction + smooth authoritative reconciliation
-      this.predictAndReconcileLocalActor(dt, localCmd);
+      // True 0ms-latency local prediction + smooth error-decay reconciliation
+      this.predictAndReconcileLocalActor(dt, localCmd, predictedSpeed);
     }
 
-    // 2. Smoothly interpolate remote actors (other humans + AI bots) at 60 FPS!
+    // 2. Jitter-Buffered Snapshot Timeline Interpolation for remote actors (silky 60-120 FPS even under ±60ms jitter!)
+    const renderTimeMs = performance.now() - this.interpDelayMs;
     for (const [id, actor] of this.actorById.entries()) {
       if (id === this.localActor.id) {
         if (actor.flashlightActive) {
@@ -993,11 +1166,60 @@ export class OnlineTrialManager {
         continue;
       }
       const track = this.interpTracks.get(id);
-      if (!track) continue;
-      track.alpha = Math.min(1, track.alpha + dt / Math.max(0.03, track.intervalSec));
-      actor.position.lerpVectors(track.prevPos, track.targetPos, track.alpha);
-      actor.facingYaw = this.lerpAngle(track.prevFacingYaw, track.targetFacingYaw, track.alpha);
-      actor.flashlightAimYaw = this.lerpAngle(actor.flashlightAimYaw, track.targetFlashlightYaw, Math.min(1, dt * 16));
+      if (!track || track.samples.length === 0) continue;
+      const samples = track.samples;
+
+      if (samples.length === 1) {
+        const s0 = samples[0];
+        actor.position.set(s0.x, s0.y, s0.z);
+        actor.facingYaw = s0.facingYaw;
+        actor.flashlightAimYaw = s0.flashlightYaw;
+        continue;
+      }
+
+      // Find surrounding historical samples [s0, s1] bracketing renderTimeMs
+      let idx = samples.length - 1;
+      for (let i = 0; i < samples.length - 1; i++) {
+        if (samples[i].recvMs <= renderTimeMs && samples[i + 1].recvMs >= renderTimeMs) {
+          idx = i;
+          break;
+        }
+      }
+
+      if (idx < samples.length - 1) {
+        const a = samples[idx];
+        const b = samples[idx + 1];
+        const span = Math.max(1, b.recvMs - a.recvMs);
+        const t = Math.max(0, Math.min(1, (renderTimeMs - a.recvMs) / span));
+        actor.position.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+        actor.facingYaw = this.lerpAngle(a.facingYaw, b.facingYaw, t);
+        actor.flashlightAimYaw = this.lerpAngle(a.flashlightYaw, b.flashlightYaw, t);
+      } else if (renderTimeMs < samples[0].recvMs) {
+        const s0 = samples[0];
+        actor.position.set(s0.x, s0.y, s0.z);
+        actor.facingYaw = s0.facingYaw;
+        actor.flashlightAimYaw = s0.flashlightYaw;
+      } else {
+        // Packet briefly delayed by internet jitter: gently extrapolate up to 85ms with velocity damping so actors NEVER freeze-lurch!
+        const prev = samples[samples.length - 2];
+        const last = samples[samples.length - 1];
+        const segDtSec = Math.max(0.02, (last.recvMs - prev.recvMs) / 1000);
+        const overSec = Math.min(0.085, Math.max(0, (renderTimeMs - last.recvMs) / 1000));
+        const dampedOver = 0.085 * (1 - Math.exp(-overSec / 0.085));
+        const vx = (last.x - prev.x) / segDtSec;
+        const vz = (last.z - prev.z) / segDtSec;
+        // Guard against wild extrapolation spikes
+        const spd = Math.hypot(vx, vz);
+        const maxSpd = 12.5;
+        const scale = spd > maxSpd ? maxSpd / spd : 1;
+        actor.position.set(
+          last.x + vx * scale * dampedOver,
+          last.y,
+          last.z + vz * scale * dampedOver,
+        );
+        actor.facingYaw = this.lerpAngle(actor.facingYaw, last.facingYaw, Math.min(1, dt * 16));
+        actor.flashlightAimYaw = this.lerpAngle(actor.flashlightAimYaw, last.flashlightYaw, Math.min(1, dt * 16));
+      }
     }
 
     // 3. Smoothly advance local Skill Check needle at 60 FPS between 20 Hz server ticks
@@ -1069,7 +1291,47 @@ export class OnlineTrialManager {
     return this.buildHudSnapshot(terrorIntensity, huntressLullabyDist, focusSurv);
   }
 
-  private predictAndReconcileLocalActor(dt: number, cmd: PlayerCommand): void {
+  private computeLocalPredictedSpeed(cmd: PlayerCommand): number {
+    const actor = this.localActor;
+    if (!actor.isPlayableOnMap()) return 0;
+    if (cmd.moveForward === 0 && cmd.moveRight === 0) return 0;
+    if (cmd.interact && this.lastSnap?.localActiveAction) return 0;
+
+    if (actor.role === 'survivor') {
+      if (actor.health === 'dying') return GAME_CONFIG.SURVIVOR_CRAWL_SPEED;
+      if (actor.sprintBoostTimer > 0 || actor.hitSpeedBoostTimer > 0) {
+        return GAME_CONFIG.SURVIVOR_SPRINT_SPEED * 1.5;
+      }
+      if (actor.mapChanneling || actor.keyChanneling || actor.flashlightActive) {
+        return GAME_CONFIG.SURVIVOR_WALK_SPEED;
+      }
+      if (cmd.crouch) return GAME_CONFIG.SURVIVOR_CROUCH_SPEED;
+      return cmd.sprint ? GAME_CONFIG.SURVIVOR_SPRINT_SPEED : GAME_CONFIG.SURVIVOR_WALK_SPEED;
+    }
+
+    // Killer authoritative speed matching ServerTrialSimulation
+    const baseSpeed = KILLER_BY_ID[actor.killerId as KillerId]?.baseSpeed ?? 4.6;
+    if (actor.trapPlaceProgress > 0.01) return 0;
+    if (actor.blinkFatigueTimer > 0) return NURSE_BLINK_CONFIG.FATIGUE_MOVE_SPEED;
+    if (actor.blinkCharging) return NURSE_BLINK_CONFIG.CHARGE_MOVE_SPEED;
+    if (actor.cloakChannelTarget !== null) {
+      return actor.cloakChannelTarget === 'uncloak'
+        ? WRAITH_POWER_CONFIG.UNCLOAKING_MOVE_SPEED
+        : WRAITH_POWER_CONFIG.CLOAKING_MOVE_SPEED;
+    }
+    if (actor.uncloakBoostTimer > 0) return WRAITH_POWER_CONFIG.UNCLOAK_BOOST_SPEED;
+    if (actor.isCloaked) return WRAITH_POWER_CONFIG.CLOAKED_MOVE_SPEED;
+    if (actor.hatchetWinding) return HUNTRESS_POWER_CONFIG.WINDUP_MOVE_SPEED;
+    if (actor.chainsawCharge > 0.02) return 3.68;
+
+    let spd = actor.carryingSurvivorId ? GAME_CONFIG.KILLER_CARRY_SPEED : baseSpeed;
+    if (actor.attackCooldownTimer > 0) spd *= 0.45;
+    if (actor.bloodlustTier > 0 && !actor.carryingSurvivorId) spd += actor.bloodlustTier * 0.2;
+    if (actor.trapperHasteTimer > 0) spd = Math.max(spd, TRAPPER_POWER_CONFIG.POST_SET_HASTE_SPEED);
+    return spd;
+  }
+
+  private predictAndReconcileLocalActor(dt: number, cmd: PlayerCommand, predictedSpeed: number): void {
     const actor = this.localActor;
     const track = this.interpTracks.get(actor.id);
     if (!track) return;
@@ -1088,7 +1350,7 @@ export class OnlineTrialManager {
       actor.blinkTraveling ||
       actor.attackLungeTimer > 0;
 
-    if (!lockedOnServer && actor.speed > 0.05) {
+    if (!lockedOnServer && predictedSpeed > 0.05) {
       const sinY = Math.sin(actor.yaw);
       const cosY = Math.cos(actor.yaw);
       let mx = -sinY * cmd.moveForward + cosY * cmd.moveRight;
@@ -1097,18 +1359,34 @@ export class OnlineTrialManager {
       if (mag > 0.01) {
         mx /= mag;
         mz /= mag;
-        actor.position.x += mx * actor.speed * dt;
-        actor.position.z += mz * actor.speed * dt;
+        this.localSimPos.x += mx * predictedSpeed * dt;
+        this.localSimPos.z += mz * predictedSpeed * dt;
         this.collision.resolveMovement(
-          actor.position,
+          this.localSimPos,
           actor.role === 'killer' ? GAME_CONFIG.KILLER_RADIUS : GAME_CONFIG.SURVIVOR_RADIUS,
           actor.role === 'killer' ? GAME_CONFIG.KILLER_HEIGHT : GAME_CONFIG.SURVIVOR_HEIGHT,
         );
+        if (this.pendingInputs.length > 0) {
+          const latest = this.pendingInputs[this.pendingInputs.length - 1];
+          latest.dt += dt;
+          latest.speed = predictedSpeed;
+        }
         if (actor.role === 'survivor') {
           actor.facingYaw = this.lerpAngle(actor.facingYaw, Math.atan2(mx, mz), Math.min(1, dt * 14));
         }
       }
+    } else if (lockedOnServer) {
+      const lockAlpha = 1 - Math.exp(-22 * dt);
+      this.localSimPos.lerp(track.targetPos, lockAlpha);
     }
+
+    // Exponentially decay any visual reconciliation offset without ever fighting live movement!
+    const errDecay = Math.exp(-14 * dt);
+    this.localVisualError.multiplyScalar(errDecay);
+    if (this.localVisualError.lengthSq() < 0.00002) {
+      this.localVisualError.set(0, 0, 0);
+    }
+    actor.position.copy(this.localSimPos).add(this.localVisualError);
 
     if (actor.role === 'killer') {
       actor.facingYaw = actor.yaw + Math.PI;
@@ -1140,13 +1418,6 @@ export class OnlineTrialManager {
         }
       }
     }
-
-    // Smooth authoritative pull toward server state (stronger when locked or stationary)
-    const pullRate = lockedOnServer ? 22 : 11;
-    const factor = Math.min(1, dt * pullRate);
-    actor.position.x += (track.targetPos.x - actor.position.x) * factor;
-    actor.position.y += (track.targetPos.y - actor.position.y) * Math.min(1, dt * 20);
-    actor.position.z += (track.targetPos.z - actor.position.z) * factor;
   }
 
   private updateWorldAnimations(dt: number): void {
@@ -1553,6 +1824,8 @@ export class OnlineTrialManager {
       onlineInfo: {
         roomCode: this.startPayload.roomCode,
         pingMs: this.net.getPingMs(),
+        jitterMs: this.net.getJitterMs(),
+        quality: this.net.getConnectionQuality(),
         humanCount: snap?.humanCount ?? 1,
       },
     };

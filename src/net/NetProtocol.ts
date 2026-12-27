@@ -121,40 +121,40 @@ export interface NetActorState {
   anim: DBDAnimState;
   health: HealthState;
   hookStages: number;
-  hookStageTimer: number;
-  bleedoutTimer: number;
-  recoverProgress: number;
-  healProgress: number;
-  wiggleProgress: number;
-  antiCampProgress: number;
+  hookStageTimer?: number;
+  bleedoutTimer?: number;
+  recoverProgress?: number;
+  healProgress?: number;
+  wiggleProgress?: number;
+  antiCampProgress?: number;
   hookAttemptProgress?: number;
   sacrificeTimer?: number;
   equippedItem: SurvivorItemId;
-  itemCharges: number;
-  itemMaxCharges: number;
+  itemCharges?: number;
+  itemMaxCharges?: number;
   perks: AnyPerkId[];
-  exhaustedTimer: number;
-  sprintBoostTimer: number;
-  enduranceTimer: number;
-  mangledTimer: number;
-  blindProgress: number;
-  blindTimer: number;
-  flashlightActive: boolean;
-  flashlightAimYaw: number;
-  mapChanneling: boolean;
-  keyChanneling: boolean;
-  carriedByKiller: boolean;
-  carryingSurvivorId: string | null;
-  hookedOnId: string | null;
-  insideLockerId: string | null;
-  trappedInId: string | null;
+  exhaustedTimer?: number;
+  sprintBoostTimer?: number;
+  enduranceTimer?: number;
+  mangledTimer?: number;
+  blindProgress?: number;
+  blindTimer?: number;
+  flashlightActive?: boolean;
+  flashlightAimYaw?: number;
+  mapChanneling?: boolean;
+  keyChanneling?: boolean;
+  carriedByKiller?: boolean;
+  carryingSurvivorId?: string | null;
+  hookedOnId?: string | null;
+  insideLockerId?: string | null;
+  trappedInId?: string | null;
   // Combat, Chase & Action timers
   hitSpeedBoostTimer?: number;
-  attackLungeTimer: number;
-  attackCooldownTimer: number;
-  stunTimer: number;
-  actionLockTimer: number;
-  actionLockKind:
+  attackLungeTimer?: number;
+  attackCooldownTimer?: number;
+  stunTimer?: number;
+  actionLockTimer?: number;
+  actionLockKind?:
     | 'none'
     | 'pickup'
     | 'kick_gen'
@@ -165,26 +165,26 @@ export interface NetActorState {
     | 'reload_hatchets'
     | 'pickup_trap'
     | 'grab_trapped';
-  inChase: boolean;
-  bloodlustTier: number;
-  activityLabel: string;
-  // Killer unique powers
-  trapsCarried: number;
-  trapPlaceProgress: number;
+  inChase?: boolean;
+  bloodlustTier?: number;
+  activityLabel?: string;
+  // Killer unique powers (only serialized for the matching Killer — never bloated onto Survivors!)
+  trapsCarried?: number;
+  trapPlaceProgress?: number;
   trapperHasteTimer?: number;
-  isCloaked: boolean;
-  cloakChannelProgress: number;
-  cloakChannelTarget: 'cloak' | 'uncloak' | null;
-  uncloakBoostTimer: number;
-  hatchets: number;
-  hatchetMax: number;
-  hatchetWindup: number;
-  hatchetWinding: boolean;
-  chainsawCharge: number;
-  chainsawSprinting: boolean;
-  overdriveCharge: number;
-  overdriveTimer: number;
-  chainsawBumpTimer: number;
+  isCloaked?: boolean;
+  cloakChannelProgress?: number;
+  cloakChannelTarget?: 'cloak' | 'uncloak' | null;
+  uncloakBoostTimer?: number;
+  hatchets?: number;
+  hatchetMax?: number;
+  hatchetWindup?: number;
+  hatchetWinding?: boolean;
+  chainsawCharge?: number;
+  chainsawSprinting?: boolean;
+  overdriveCharge?: number;
+  overdriveTimer?: number;
+  chainsawBumpTimer?: number;
   chainsawBumpDuration?: number;
   powerCooldownTimer?: number;
   powerCooldownDuration?: number;
@@ -203,6 +203,8 @@ export interface NetActorState {
 export interface NetWorldSnapshot {
   serverTime: number;
   tick: number;
+  /** When true, world interactable arrays contain ONLY entities changed since this client's previous snapshot! */
+  isDelta?: boolean;
   trialElapsed: number;
   gensCompleted: number;
   gatesPowered: boolean;

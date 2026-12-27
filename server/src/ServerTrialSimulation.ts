@@ -132,8 +132,10 @@ export class ServerTrialSimulation {
   private nurseChargeAudioTimer = 0;
   private trapBlockToastTimer = 0;
 
-  // Per-client event queues (enables anti-wallhack scoping & reliable one-shot audio/VFX)
+  // Per-client event queues & delta snapshot baselines (anti-wallhack scoping + ~80% smaller snapshots!)
   private clientQueues = new Map<string, NetGameEvent[]>();
+  private clientWorldDigests = new Map<string, Map<string, string>>();
+  private clientSnapshotSeq = new Map<string, number>();
   private onMatchFinished: (payloads: Map<string, NetMatchEndPayload>) => void;
 
   constructor(config: ServerSimConfig, onMatchFinished: (payloads: Map<string, NetMatchEndPayload>) => void) {
@@ -318,6 +320,8 @@ export class ServerTrialSimulation {
     const actor = this.actorByClientId.get(clientId);
     this.actorByClientId.delete(clientId);
     this.clientQueues.delete(clientId);
+    this.clientWorldDigests.delete(clientId);
+    this.clientSnapshotSeq.delete(clientId);
     if (!actor) return;
 
     this.disconnectedActorByOldClient.set(clientId, actor.id);
@@ -353,6 +357,8 @@ export class ServerTrialSimulation {
     actor.ownerClientId = newClientId;
     actor.isBot = false;
     actor.latestInput = { ...EMPTY_INPUT };
+    // Reset monotonic input sequence baseline so the freshly reconnected client (seq=1) is accepted immediately!
+    actor.lastProcessedInputSeq = 0;
     actor.name =
       actor.role === 'killer'
         ? `${playerName} (${KILLER_BY_ID[actor.killerId].nameEn})`
@@ -360,6 +366,8 @@ export class ServerTrialSimulation {
 
     this.actorByClientId.set(newClientId, actor);
     this.clientQueues.set(newClientId, []);
+    this.clientWorldDigests.delete(newClientId);
+    this.clientSnapshotSeq.delete(newClientId);
     if (actor.role === 'survivor') {
       this.attachSkillCheck(actor);
     }
@@ -4038,7 +4046,10 @@ export class ServerTrialSimulation {
    * Builds per-recipient authoritative world snapshot (20 Hz) + flushes that client's event queue.
    * Strips sensitive opponent-only reveal arrays (anti-wallhack).
    */
-  buildScopedSnapshotForClient(clientId: string): { snapshot: NetWorldSnapshot; events: NetGameEvent[] } | null {
+  buildScopedSnapshotForClient(
+    clientId: string,
+    forceFull = false,
+  ): { snapshot: NetWorldSnapshot; events: NetGameEvent[] } | null {
     const recipient = this.actorByClientId.get(clientId);
     if (!recipient) return null;
 
@@ -4062,9 +4073,15 @@ export class ServerTrialSimulation {
           }
         }
         if (!isKillerRecipient && a.role === 'killer') {
-          net.trapsCarried = 0;
-          net.hatchets = 0;
-          net.hatchetMax = 0;
+          if (a.killerId === 'trapper') net.trapsCarried = 0;
+          if (a.killerId === 'huntress') {
+            net.hatchets = 0;
+            net.hatchetMax = 0;
+          }
+          if (a.killerId === 'nurse') {
+            net.blinkCharges = 0;
+            net.blinkMaxCharges = 0;
+          }
         }
       } else if (!isSelf && a.role === 'survivor') {
         net.perks = [];
@@ -4077,9 +4094,104 @@ export class ServerTrialSimulation {
     const localTotalBp = Object.values(recipient.scoreTotals).reduce((sum, v) => sum + (v ?? 0), 0);
     const hatchVisible = this.activeHatch && this.activeHatch.state !== 'hidden';
 
+    // Delta Snapshot Compression:
+    // Send full world interactables on snapshot #0, on reconnect (forceFull), and every 40th snapshot (~2s keyframe).
+    // On intermediate frames, send ONLY interactables whose state/progress/timer changed since last snapshot!
+    const snapIdx = this.clientSnapshotSeq.get(clientId) ?? 0;
+    this.clientSnapshotSeq.set(clientId, snapIdx + 1);
+    let digests = this.clientWorldDigests.get(clientId);
+    const sendFull = forceFull || !digests || snapIdx === 0 || snapIdx % 40 === 0;
+    if (!digests) {
+      digests = new Map<string, string>();
+      this.clientWorldDigests.set(clientId, digests);
+    }
+
+    const filterDelta = <T>(key: string, sig: string, item: T, out: T[]): void => {
+      const prev = digests!.get(key);
+      if (sendFull || prev !== sig) {
+        digests!.set(key, sig);
+        out.push(item);
+      }
+    };
+
+    const generators: NetWorldSnapshot['generators'] = [];
+    for (const g of this.map.generators) {
+      const progress = Math.round(g.progress * 1000) / 1000;
+      const regressing = Boolean(g.regressing);
+      const activeRepairers = g.activeRepairers ?? 0;
+      const corruptTimer = Math.round((g.corruptTimer ?? 0) * 10) / 10;
+      filterDelta(
+        `g:${g.id}`,
+        `${g.state}|${progress}|${regressing ? 1 : 0}|${activeRepairers}|${corruptTimer}`,
+        { id: g.id, state: g.state, progress, regressing, activeRepairers, corruptTimer },
+        generators,
+      );
+    }
+
+    const pallets: NetWorldSnapshot['pallets'] = [];
+    for (const p of this.map.pallets) {
+      filterDelta(`p:${p.id}`, p.state, { id: p.id, state: p.state }, pallets);
+    }
+
+    const windows: NetWorldSnapshot['windows'] = [];
+    for (const w of this.map.windows) {
+      const blockedTimer = Math.round((w.blockedTimer ?? 0) * 10) / 10;
+      filterDelta(`w:${w.id}`, `${w.state}|${blockedTimer}`, { id: w.id, state: w.state, blockedTimer }, windows);
+    }
+
+    const hooks: NetWorldSnapshot['hooks'] = [];
+    for (const h of this.map.hooks) {
+      const occupantId = h.occupantId ?? null;
+      const sabotageTimer = Math.round((h.sabotageTimer ?? 0) * 10) / 10;
+      filterDelta(
+        `h:${h.id}`,
+        `${h.state}|${occupantId ?? ''}|${sabotageTimer}`,
+        { id: h.id, state: h.state, occupantId, sabotageTimer },
+        hooks,
+      );
+    }
+
+    const exitGates: NetWorldSnapshot['exitGates'] = [];
+    for (const g of this.map.exitGates) {
+      const progress = Math.round(g.progress * 1000) / 1000;
+      filterDelta(`e:${g.id}`, `${g.state}|${progress}`, { id: g.id, state: g.state, progress }, exitGates);
+    }
+
+    const lockers: NetWorldSnapshot['lockers'] = [];
+    for (const l of this.map.lockers) {
+      const state = isKillerRecipient ? 'empty' : l.state;
+      const occupantId = isKillerRecipient ? null : (l.occupantId ?? null);
+      const doorAnimTimer = Math.round((l.doorAnimTimer ?? 0) * 100) / 100;
+      filterDelta(
+        `l:${l.id}`,
+        `${state}|${occupantId ?? ''}|${doorAnimTimer}`,
+        { id: l.id, state, occupantId, doorAnimTimer },
+        lockers,
+      );
+    }
+
+    const chests: NetWorldSnapshot['chests'] = [];
+    for (const c of this.map.chests) {
+      const searchProgress = Math.round((c.searchProgress ?? 0) * 1000) / 1000;
+      filterDelta(`c:${c.id}`, `${c.state}|${searchProgress}`, { id: c.id, state: c.state, searchProgress }, chests);
+    }
+
+    const bearTraps: NetWorldSnapshot['bearTraps'] = [];
+    for (const t of this.bearTraps) {
+      const x = Math.round(t.position.x * 100) / 100;
+      const z = Math.round(t.position.z * 100) / 100;
+      filterDelta(
+        `t:${t.id}`,
+        `${x}|${z}|${t.state}|${t.trappedSurvivorId ?? ''}`,
+        { id: t.id, x, z, state: t.state, trappedSurvivorId: t.trappedSurvivorId },
+        bearTraps,
+      );
+    }
+
     const snapshot: NetWorldSnapshot = {
       serverTime: Date.now(),
       tick: this.tickCount,
+      isDelta: !sendFull,
       trialElapsed: Math.round(this.trialElapsed * 100) / 100,
       gensCompleted: this.gensCompleted,
       gatesPowered: this.gatesPowered,
@@ -4098,49 +4210,14 @@ export class ServerTrialSimulation {
       activeHatchId: hatchVisible && this.activeHatch ? this.activeHatch.id : null,
       activeHatchState: hatchVisible && this.activeHatch ? this.activeHatch.state : 'hidden',
       actors: allActors,
-      generators: this.map.generators.map((g) => ({
-        id: g.id,
-        state: g.state,
-        progress: Math.round(g.progress * 1000) / 1000,
-        regressing: Boolean(g.regressing),
-        activeRepairers: g.activeRepairers ?? 0,
-        corruptTimer: Math.round((g.corruptTimer ?? 0) * 10) / 10,
-      })),
-      pallets: this.map.pallets.map((p) => ({ id: p.id, state: p.state })),
-      windows: this.map.windows.map((w) => ({
-        id: w.id,
-        state: w.state,
-        blockedTimer: Math.round((w.blockedTimer ?? 0) * 10) / 10,
-      })),
-      hooks: this.map.hooks.map((h) => ({
-        id: h.id,
-        state: h.state,
-        occupantId: h.occupantId ?? null,
-        sabotageTimer: Math.round((h.sabotageTimer ?? 0) * 10) / 10,
-      })),
-      exitGates: this.map.exitGates.map((g) => ({
-        id: g.id,
-        state: g.state,
-        progress: Math.round(g.progress * 1000) / 1000,
-      })),
-      lockers: this.map.lockers.map((l) => ({
-        id: l.id,
-        state: isKillerRecipient ? 'empty' : l.state,
-        occupantId: isKillerRecipient ? null : (l.occupantId ?? null),
-        doorAnimTimer: Math.round((l.doorAnimTimer ?? 0) * 100) / 100,
-      })),
-      chests: this.map.chests.map((c) => ({
-        id: c.id,
-        state: c.state,
-        searchProgress: Math.round((c.searchProgress ?? 0) * 1000) / 1000,
-      })),
-      bearTraps: this.bearTraps.map((t) => ({
-        id: t.id,
-        x: Math.round(t.position.x * 100) / 100,
-        z: Math.round(t.position.z * 100) / 100,
-        state: t.state,
-        trappedSurvivorId: t.trappedSurvivorId,
-      })),
+      generators,
+      pallets,
+      windows,
+      hooks,
+      exitGates,
+      lockers,
+      chests,
+      bearTraps,
       hatchets: this.hatchets.map((h) => ({
         id: h.id,
         x: Math.round(h.position.x * 100) / 100,

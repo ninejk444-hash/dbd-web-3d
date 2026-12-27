@@ -152,6 +152,8 @@ export interface TrialHudSnapshot {
   onlineInfo?: {
     roomCode: string;
     pingMs: number;
+    jitterMs?: number;
+    quality?: 'good' | 'fair' | 'poor';
     humanCount: number;
   };
 }
