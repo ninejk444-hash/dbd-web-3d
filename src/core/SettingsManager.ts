@@ -1,6 +1,7 @@
 export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
 export type ParticleDensity = 'low' | 'medium' | 'high';
+export type RenderScaleOption = 0.6 | 0.75 | 0.85 | 1.0;
 export type CrouchMode = 'toggle' | 'hold';
 export type MaxFpsLimit = 30 | 60 | 120;
 
@@ -23,7 +24,7 @@ export type KeyAction =
 export type KeyBindings = Record<KeyAction, string>;
 
 export interface GameSettings {
-  version: 1;
+  version: 2;
   // Mouse & Camera
   mouseSensitivity: number; // 0.25..2.5 multiplier (1.0 = 0.0022 rad/px)
   invertY: boolean;
@@ -39,8 +40,9 @@ export interface GameSettings {
   muted: boolean;
   visualHeartbeat: boolean;
 
-  // Graphics & Shadows
+  // Graphics & Shadows (tuned for smooth low-spec PC performance by default!)
   graphicsPreset: GraphicsPreset;
+  renderScale: RenderScaleOption;
   shadowQuality: ShadowQuality;
   postProcessing: boolean;
   particleDensity: ParticleDensity;
@@ -90,7 +92,7 @@ export const DEFAULT_KEYBINDINGS: KeyBindings = {
 };
 
 export const DEFAULT_SETTINGS: GameSettings = {
-  version: 1,
+  version: 2,
   mouseSensitivity: 1.0,
   invertY: false,
   fov: 70,
@@ -102,10 +104,11 @@ export const DEFAULT_SETTINGS: GameSettings = {
   ambienceVolume: 0.8,
   muted: false,
   visualHeartbeat: true,
-  graphicsPreset: 'high',
-  shadowQuality: 'high',
-  postProcessing: true,
-  particleDensity: 'high',
+  graphicsPreset: 'low',
+  renderScale: 0.75,
+  shadowQuality: 'off',
+  postProcessing: false,
+  particleDensity: 'low',
   maxFps: 120,
   keybindings: { ...DEFAULT_KEYBINDINGS },
 };
@@ -192,6 +195,7 @@ export class SettingsManager {
     if (preset === 'low') {
       this.update({
         graphicsPreset: 'low',
+        renderScale: 0.75,
         shadowQuality: 'off',
         postProcessing: false,
         particleDensity: 'low',
@@ -199,6 +203,7 @@ export class SettingsManager {
     } else if (preset === 'medium') {
       this.update({
         graphicsPreset: 'medium',
+        renderScale: 0.85,
         shadowQuality: 'low',
         postProcessing: false,
         particleDensity: 'medium',
@@ -206,6 +211,7 @@ export class SettingsManager {
     } else if (preset === 'high') {
       this.update({
         graphicsPreset: 'high',
+        renderScale: 1.0,
         shadowQuality: 'medium',
         postProcessing: true,
         particleDensity: 'high',
@@ -213,6 +219,7 @@ export class SettingsManager {
     } else {
       this.update({
         graphicsPreset: 'ultra',
+        renderScale: 1.0,
         shadowQuality: 'high',
         postProcessing: true,
         particleDensity: 'high',
@@ -269,9 +276,20 @@ export class SettingsManager {
       if (!raw) {
         return { ...DEFAULT_SETTINGS, keybindings: { ...DEFAULT_KEYBINDINGS } };
       }
-      const parsed = JSON.parse(raw) as Partial<GameSettings>;
+      const parsed = JSON.parse(raw) as Partial<GameSettings> & { version?: number };
+      // Migrate legacy v1 high-default settings cleanly to low-spec-friendly v2 graphics defaults
+      // while preserving user's controls, audio mixer, FPS cap, and custom keybindings!
+      const isV2 = parsed.version === 2;
+      const validRenderScale: RenderScaleOption =
+        parsed.renderScale === 0.6 ||
+        parsed.renderScale === 0.75 ||
+        parsed.renderScale === 0.85 ||
+        parsed.renderScale === 1.0
+          ? parsed.renderScale
+          : DEFAULT_SETTINGS.renderScale;
+
       return {
-        version: 1,
+        version: 2,
         mouseSensitivity: this.clamp(Number(parsed.mouseSensitivity ?? DEFAULT_SETTINGS.mouseSensitivity), 0.25, 2.5),
         invertY: Boolean(parsed.invertY ?? DEFAULT_SETTINGS.invertY),
         fov: Math.round(this.clamp(Number(parsed.fov ?? DEFAULT_SETTINGS.fov), 60, 95)),
@@ -284,24 +302,31 @@ export class SettingsManager {
         muted: Boolean(parsed.muted ?? false),
         visualHeartbeat: parsed.visualHeartbeat !== undefined ? Boolean(parsed.visualHeartbeat) : true,
         graphicsPreset:
-          parsed.graphicsPreset === 'low' ||
-          parsed.graphicsPreset === 'medium' ||
-          parsed.graphicsPreset === 'high' ||
-          parsed.graphicsPreset === 'ultra'
+          isV2 &&
+          (parsed.graphicsPreset === 'low' ||
+            parsed.graphicsPreset === 'medium' ||
+            parsed.graphicsPreset === 'high' ||
+            parsed.graphicsPreset === 'ultra')
             ? parsed.graphicsPreset
             : DEFAULT_SETTINGS.graphicsPreset,
+        renderScale: isV2 ? validRenderScale : DEFAULT_SETTINGS.renderScale,
         shadowQuality:
-          parsed.shadowQuality === 'off' ||
-          parsed.shadowQuality === 'low' ||
-          parsed.shadowQuality === 'medium' ||
-          parsed.shadowQuality === 'high'
+          isV2 &&
+          (parsed.shadowQuality === 'off' ||
+            parsed.shadowQuality === 'low' ||
+            parsed.shadowQuality === 'medium' ||
+            parsed.shadowQuality === 'high')
             ? parsed.shadowQuality
             : DEFAULT_SETTINGS.shadowQuality,
-        postProcessing: parsed.postProcessing !== undefined ? Boolean(parsed.postProcessing) : true,
+        postProcessing:
+          isV2 && parsed.postProcessing !== undefined
+            ? Boolean(parsed.postProcessing)
+            : DEFAULT_SETTINGS.postProcessing,
         particleDensity:
-          parsed.particleDensity === 'low' ||
-          parsed.particleDensity === 'medium' ||
-          parsed.particleDensity === 'high'
+          isV2 &&
+          (parsed.particleDensity === 'low' ||
+            parsed.particleDensity === 'medium' ||
+            parsed.particleDensity === 'high')
             ? parsed.particleDensity
             : DEFAULT_SETTINGS.particleDensity,
         maxFps:

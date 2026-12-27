@@ -19,7 +19,7 @@ function makeTexture(
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 2;
   tex.needsUpdate = true;
   return tex;
 }
@@ -208,15 +208,15 @@ export class TextureFactory {
   }
 
   private static buildGroundSet(): PBRTextureSet {
-    const [canvas, ctx] = createCanvas(512);
+    const [canvas, ctx] = createCanvas(256);
     ctx.fillStyle = '#1b221e';
-    ctx.fillRect(0, 0, 512, 512);
+    ctx.fillRect(0, 0, 256, 256);
 
     // Damp mud puddles (darker & glossy in roughness map) + moss patches
-    for (let i = 0; i < 480; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
-      const r = 8 + Math.random() * 34;
+    for (let i = 0; i < 180; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const r = 4 + Math.random() * 18;
       const g = ctx.createRadialGradient(x, y, 1, x, y, r);
       const puddle = Math.random() > 0.55;
       g.addColorStop(0, puddle ? 'rgba(11, 14, 15, 0.72)' : 'rgba(38, 48, 35, 0.45)');
@@ -228,18 +228,18 @@ export class TextureFactory {
     }
 
     // Fine dead grass tufts, pebbles, twigs
-    for (let i = 0; i < 4200; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
+    for (let i = 0; i < 1400; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
       const shade = 26 + Math.floor(Math.random() * 38);
       ctx.fillStyle = `rgba(${shade + 2}, ${shade + 7}, ${shade - 3}, 0.6)`;
-      ctx.fillRect(x, y, 2, Math.random() > 0.5 ? 5 : 2);
+      ctx.fillRect(x, y, 1.5, Math.random() > 0.5 ? 3.5 : 1.5);
     }
 
     // Wet puddles look shiny (low roughness ~0.28) where dark, dry grass stays matte (~0.94)
     return {
       map: makeTexture(canvas, 22, 22, true),
-      normalMap: buildNormalFromCanvas(canvas, 2.8, 22, 22),
+      normalMap: buildNormalFromCanvas(canvas, 2.5, 22, 22),
       roughnessMap: buildRoughnessFromCanvas(canvas, 0.3, 0.96, false, 22, 22),
     };
   }
@@ -248,15 +248,15 @@ export class TextureFactory {
    * MAP 1 — BLACKFORGE FOUNDRY: Dark industrial cinder/slag yard with crushed iron dust & glossy oil slicks
    */
   private static buildFoundryGroundSet(): PBRTextureSet {
-    const [canvas, ctx] = createCanvas(512);
+    const [canvas, ctx] = createCanvas(256);
     ctx.fillStyle = '#1b1d20';
-    ctx.fillRect(0, 0, 512, 512);
+    ctx.fillRect(0, 0, 256, 256);
 
     // Oil slicks & rusted slag patches
-    for (let i = 0; i < 360; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
-      const r = 10 + Math.random() * 34;
+    for (let i = 0; i < 140; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const r = 5 + Math.random() * 18;
       const g = ctx.createRadialGradient(x, y, 1, x, y, r);
       const roll = Math.random();
       if (roll < 0.45) {
@@ -274,18 +274,18 @@ export class TextureFactory {
     }
 
     // Crushed coal & cinder grit
-    for (let i = 0; i < 5200; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
+    for (let i = 0; i < 1600; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
       const v = 22 + Math.floor(Math.random() * 44);
       const rust = Math.random() > 0.84;
       ctx.fillStyle = rust ? `rgba(${v + 28}, ${v + 8}, ${v - 2}, 0.62)` : `rgba(${v}, ${v + 2}, ${v + 5}, 0.58)`;
-      ctx.fillRect(x, y, 2 + (i % 2), 2);
+      ctx.fillRect(x, y, 1.5 + (i % 2) * 0.5, 1.5);
     }
 
     return {
       map: makeTexture(canvas, 20, 20, true),
-      normalMap: buildNormalFromCanvas(canvas, 3.0, 20, 20),
+      normalMap: buildNormalFromCanvas(canvas, 2.7, 20, 20),
       roughnessMap: buildRoughnessFromCanvas(canvas, 0.25, 0.94, false, 20, 20),
     };
   }
@@ -294,25 +294,25 @@ export class TextureFactory {
    * MAP 2 — CRIMSON ASYLUM: Overgrown cracked institutional concrete courtyard flagstones & dead lawn seams
    */
   private static buildAsylumGroundSet(): PBRTextureSet {
-    const [canvas, ctx] = createCanvas(512);
+    const [canvas, ctx] = createCanvas(256);
     ctx.fillStyle = '#332f32';
-    ctx.fillRect(0, 0, 512, 512);
+    ctx.fillRect(0, 0, 256, 256);
 
     const slabs = 4;
-    const step = 512 / slabs;
+    const step = 256 / slabs;
     for (let r = 0; r < slabs; r++) {
       for (let c = 0; c < slabs; c++) {
         const tone = 56 + Math.floor(Math.random() * 20);
         ctx.fillStyle = `rgb(${tone + 6}, ${tone + 1}, ${tone + 3})`;
-        ctx.fillRect(c * step + 4, r * step + 4, step - 8, step - 8);
+        ctx.fillRect(c * step + 2, r * step + 2, step - 4, step - 4);
       }
     }
 
     // Damp grime, moss seams, and subtle dried crimson courtyard stains
-    for (let i = 0; i < 260; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
-      const r = 8 + Math.random() * 28;
+    for (let i = 0; i < 110; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const r = 4 + Math.random() * 14;
       const g = ctx.createRadialGradient(x, y, 1, x, y, r);
       const roll = Math.random();
       if (roll < 0.55) {
@@ -331,31 +331,31 @@ export class TextureFactory {
 
     // Dark flagstone joints + cracks
     ctx.strokeStyle = 'rgba(14, 12, 15, 0.85)';
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 2.2;
     for (let i = 0; i <= slabs; i++) {
       ctx.beginPath();
       ctx.moveTo(i * step, 0);
-      ctx.lineTo(i * step, 512);
+      ctx.lineTo(i * step, 256);
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(0, i * step);
-      ctx.lineTo(512, i * step);
+      ctx.lineTo(256, i * step);
       ctx.stroke();
     }
 
     // Dead weed tufts sprouting from paving cracks
-    for (let i = 0; i < 1600; i++) {
+    for (let i = 0; i < 550; i++) {
       const onVert = i % 2 === 0;
       const seam = Math.floor(Math.random() * slabs) * step;
-      const x = onVert ? seam + (Math.random() - 0.5) * 18 : Math.random() * 512;
-      const y = onVert ? Math.random() * 512 : seam + (Math.random() - 0.5) * 18;
+      const x = onVert ? seam + (Math.random() - 0.5) * 10 : Math.random() * 256;
+      const y = onVert ? Math.random() * 256 : seam + (Math.random() - 0.5) * 10;
       ctx.fillStyle = 'rgba(54, 46, 38, 0.55)';
-      ctx.fillRect(x, y, 2, 3);
+      ctx.fillRect(x, y, 1.5, 2);
     }
 
     return {
       map: makeTexture(canvas, 18, 18, true),
-      normalMap: buildNormalFromCanvas(canvas, 3.2, 18, 18),
+      normalMap: buildNormalFromCanvas(canvas, 2.8, 18, 18),
       roughnessMap: buildRoughnessFromCanvas(canvas, 0.34, 0.94, false, 18, 18),
     };
   }
@@ -467,16 +467,16 @@ export class TextureFactory {
    * MAP 3 — WHISPERING CATACOMBS: Deep mossy graveyard loam, lush dark emerald moss & dead autumn forest leaves
    */
   private static buildCatacombGroundSet(): PBRTextureSet {
-    const [canvas, ctx] = createCanvas(512);
+    const [canvas, ctx] = createCanvas(256);
     ctx.fillStyle = '#152019';
-    ctx.fillRect(0, 0, 512, 512);
+    ctx.fillRect(0, 0, 256, 256);
 
     // Thick emerald moss mats & dark peat soil depressions
-    for (let i = 0; i < 520; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
-      const r = 10 + Math.random() * 38;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+    for (let i = 0; i < 190; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const r = 5 + Math.random() * 20;
+      const g = ctx.createRadialGradient(x, y, 1, x, y, r);
       const roll = Math.random();
       if (roll < 0.45) {
         g.addColorStop(0, 'rgba(32, 66, 44, 0.56)');
@@ -493,9 +493,9 @@ export class TextureFactory {
     }
 
     // Scattered dead leaves, lichen flecks & mossy blades
-    for (let i = 0; i < 4800; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
+    for (let i = 0; i < 1500; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
       const roll = Math.random();
       if (roll < 0.5) {
         ctx.fillStyle = 'rgba(42, 82, 54, 0.52)';
@@ -504,12 +504,12 @@ export class TextureFactory {
       } else {
         ctx.fillStyle = 'rgba(110, 128, 114, 0.36)';
       }
-      ctx.fillRect(x, y, 3, 2);
+      ctx.fillRect(x, y, 2, 1.5);
     }
 
     return {
       map: makeTexture(canvas, 20, 20, true),
-      normalMap: buildNormalFromCanvas(canvas, 3.0, 20, 20),
+      normalMap: buildNormalFromCanvas(canvas, 2.7, 20, 20),
       roughnessMap: buildRoughnessFromCanvas(canvas, 0.36, 0.97, false, 20, 20),
     };
   }

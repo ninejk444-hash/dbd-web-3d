@@ -2754,6 +2754,7 @@ export function createGeneratorModel(): {
   group.add(spotlightCone);
 
   const lampLight = new THREE.PointLight(0xff8438, 2.5, 18, 1.55);
+  lampLight.userData.lightTier = 'gameplay';
   lampLight.position.set(0.55, 4.48, 0.22);
   group.add(lampLight);
 
@@ -2889,6 +2890,7 @@ export function createHookModel(): {
   group.add(lantern);
 
   const lanternLight = new THREE.PointLight(0xff4c24, 1.8, 11, 1.8);
+  lanternLight.userData.lightTier = 'hook';
   lanternLight.position.set(0, 2.84, 0.28);
   group.add(lanternLight);
 
@@ -3078,6 +3080,7 @@ export function createExitGateModel(): {
   }
 
   const gateLight = new THREE.PointLight(0xd93626, 1.5, 13, 1.75);
+  gateLight.userData.lightTier = 'gameplay';
   gateLight.position.set(2.4, 3.4, 1.1);
   group.add(gateLight);
 
@@ -3244,6 +3247,7 @@ export function createHatchModel(): {
   group.add(mistColumn);
 
   const hatchLight = new THREE.PointLight(0x88ccff, 0, 10, 1.7);
+  hatchLight.userData.lightTier = 'gameplay';
   hatchLight.position.set(0, 0.85, 0);
   group.add(hatchLight);
 

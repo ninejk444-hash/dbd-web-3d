@@ -140,10 +140,9 @@ export function buildSculptedHand(opts: {
     });
 
   // 1. Wrist bone & optional cuff
-  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.029, 0.032, 10), palmMat);
+  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.029, 0.032, 8), palmMat);
   wrist.scale.set(0.84, 1, 1.15);
   wrist.position.set(0, -0.008, 0);
-  wrist.castShadow = true;
   group.add(wrist);
 
   if (cuffMat) {
@@ -181,9 +180,8 @@ export function buildSculptedHand(opts: {
   group.add(thumbBase);
 
   const thumbLen1 = elongated ? 0.044 : 0.036;
-  const thumbProx = new THREE.Mesh(new THREE.CapsuleGeometry(0.0115, thumbLen1 * 0.55, 4, 8), fingerProxMat);
+  const thumbProx = new THREE.Mesh(new THREE.CapsuleGeometry(0.0115, thumbLen1 * 0.55, 3, 6), fingerProxMat);
   thumbProx.position.set(0, -thumbLen1 * 0.5, 0);
-  thumbProx.castShadow = true;
   thumbBase.add(thumbProx);
 
   const thumbDistalGrp = new THREE.Group();
@@ -231,9 +229,8 @@ export function buildSculptedHand(opts: {
     fingerRoot.rotation.set(f.spreadX * (pose === 'claw' ? 1.8 : 0.7), 0, curl1);
     group.add(fingerRoot);
 
-    const prox = new THREE.Mesh(new THREE.CapsuleGeometry(f.r, proxLen * 0.58, 4, 7), fingerProxMat);
+    const prox = new THREE.Mesh(new THREE.CapsuleGeometry(f.r, proxLen * 0.58, 3, 6), fingerProxMat);
     prox.position.set(0, -proxLen * 0.5, 0);
-    prox.castShadow = true;
     fingerRoot.add(prox);
 
     const midJoint = new THREE.Group();
@@ -247,12 +244,11 @@ export function buildSculptedHand(opts: {
     midJoint.rotation.z = curl2;
     fingerRoot.add(midJoint);
 
-    const pipBump = new THREE.Mesh(new THREE.SphereGeometry(f.r * 0.96, 6, 6), fingerTipMat);
+    const pipBump = new THREE.Mesh(new THREE.SphereGeometry(f.r * 0.96, 5, 5), fingerTipMat);
     midJoint.add(pipBump);
 
-    const dist = new THREE.Mesh(new THREE.CapsuleGeometry(f.r * 0.84, distLen * 0.55, 4, 7), fingerTipMat);
+    const dist = new THREE.Mesh(new THREE.CapsuleGeometry(f.r * 0.84, distLen * 0.55, 3, 6), fingerTipMat);
     dist.position.set(0, -distLen * 0.5, 0);
-    dist.castShadow = true;
     midJoint.add(dist);
 
     if (elongated) {
@@ -312,10 +308,9 @@ export function buildSculptedFoot(opts: {
     }
 
     // 2. Sculpted Heel + Arched Midfoot + Forefoot Ball
-    const heel = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), upperMat);
+    const heel = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), upperMat);
     heel.scale.set(0.92, 0.85, 1.1);
     heel.position.set(0, -0.024, -0.022);
-    heel.castShadow = true;
     footContent.add(heel);
 
     const arch = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.04, 0.115), upperMat);
@@ -324,10 +319,9 @@ export function buildSculptedFoot(opts: {
     arch.castShadow = true;
     footContent.add(arch);
 
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), upperMat);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 6), upperMat);
     ball.scale.set(1.02, 0.56, 1.05);
     ball.position.set(-side * 0.004, -0.031, 0.105);
-    ball.castShadow = true;
     footContent.add(ball);
 
     // 3. Five Distinct Sculpted Toes (Hallux big toe on medial side -side*X!)
@@ -339,10 +333,9 @@ export function buildSculptedFoot(opts: {
       { medialOff: 0.034, z: 0.13, len: 0.022, r: 0.0072 },   // Pinky toe
     ];
     for (const t of toeSpecs) {
-      const toe = new THREE.Mesh(new THREE.CapsuleGeometry(t.r, t.len * 0.55, 4, 7), upperMat);
+      const toe = new THREE.Mesh(new THREE.CapsuleGeometry(t.r, t.len * 0.55, 3, 6), upperMat);
       toe.rotation.x = Math.PI * 0.52;
       toe.position.set(side * t.medialOff, -0.035, t.z);
-      toe.castShadow = true;
       footContent.add(toe);
 
       const toenail = new THREE.Mesh(new THREE.BoxGeometry(t.r * 1.1, 0.004, t.r * 1.1), detailMat);
@@ -375,10 +368,9 @@ export function buildSculptedFoot(opts: {
   // 2. Sculpted Heel Counter Cup
   const heelCup = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.068, 0.076), upperMat);
   heelCup.position.set(0, -0.008, -0.022);
-  heelCup.castShadow = true;
   footContent.add(heelCup);
 
-  const heelRound = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.047, 0.068, 10), upperMat);
+  const heelRound = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.047, 0.068, 8), upperMat);
   heelRound.position.set(0, -0.008, -0.044);
   footContent.add(heelRound);
 
@@ -398,15 +390,14 @@ export function buildSculptedFoot(opts: {
   }
 
   // 4. Anatomically Asymmetric Rounded Toe Box (+ reinforced cap on heavy boots)
-  const toeBox = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), upperMat);
+  const toeBox = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), upperMat);
   toeBox.scale.set(0.98, 0.64, 1.32);
   toeBox.position.set(-side * 0.005, -0.025, 0.136);
-  toeBox.castShadow = true;
   footContent.add(toeBox);
 
   if (isBoot) {
     const toeCap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.053, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      new THREE.SphereGeometry(0.053, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.5),
       detailMat,
     );
     toeCap.scale.set(0.95, 0.56, 0.85);
@@ -418,7 +409,6 @@ export function buildSculptedFoot(opts: {
   // 5. Distinct Thick Outsole: Raised Heel Block + Arch Cutout + Front Lugged Tread Sole!
   const heelSole = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.024, 0.088), rubberMat);
   heelSole.position.set(0, -0.048, -0.024);
-  heelSole.castShadow = true;
   footContent.add(heelSole);
 
   const archBridge = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.012, 0.062), rubberMat);
@@ -427,7 +417,6 @@ export function buildSculptedFoot(opts: {
 
   const frontSole = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.02, 0.135), rubberMat);
   frontSole.position.set(-side * 0.004, -0.049, 0.125);
-  frontSole.castShadow = true;
   footContent.add(frontSole);
 
   // Rounded front rubber bumper lip

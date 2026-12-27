@@ -69,6 +69,7 @@ function addGuidingDoorwayBeacon(
   root.add(fixture);
 
   const pl = new THREE.PointLight(colorHex, intensity, distance, 1.65);
+  pl.userData.lightTier = 'decorative';
   pl.position.set(x, y - 0.15, z);
   root.add(pl);
 
@@ -826,6 +827,7 @@ function buildBlackforgeLandmarks(root: THREE.Group): void {
       root.add(bar);
     }
     const slagLight = new THREE.PointLight(0xff6b24, 2.6, 13, 1.7);
+    slagLight.userData.lightTier = 'decorative';
     slagLight.position.set(0, 0.9, gz);
     root.add(slagLight);
   }
@@ -835,6 +837,7 @@ function buildBlackforgeLandmarks(root: THREE.Group): void {
   addGuidingDoorwayBeacon(root, 10.35, 3.65, 0, 0xffa852, 11.6, 0, 2.3, 18);
   // Warm amber skylight glow bar under sawtooth trusses so Main Foundry interior reads cleanly
   const foundryRoofGlow = new THREE.PointLight(0xffb56b, 2.2, 22, 1.5);
+  foundryRoofGlow.userData.lightTier = 'decorative';
   foundryRoofGlow.position.set(0, 4.1, 0);
   root.add(foundryRoofGlow);
 

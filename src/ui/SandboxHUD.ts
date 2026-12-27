@@ -1002,6 +1002,10 @@ export class SandboxHUD {
     this.backdropAnimator.setMaxFps(limit);
   }
 
+  setGraphicsPreset(preset: 'low' | 'medium' | 'high' | 'ultra'): void {
+    this.backdropAnimator.setGraphicsPreset(preset);
+  }
+
   setVisualHeartbeat(enabled: boolean): void {
     this.visualHeartbeatEnabled = enabled;
     if (!enabled) {

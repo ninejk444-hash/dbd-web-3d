@@ -258,11 +258,11 @@ export class VisualEffects {
   }
 
   private getDensityScale(): number {
-    return this.particleDensity === 'low' ? 0.45 : this.particleDensity === 'medium' ? 0.75 : 1.0;
+    return this.particleDensity === 'low' ? 0.35 : this.particleDensity === 'medium' ? 0.68 : 1.0;
   }
 
   private getMaxParticles(): number {
-    return this.particleDensity === 'low' ? 75 : this.particleDensity === 'medium' ? 125 : 190;
+    return this.particleDensity === 'low' ? 36 : this.particleDensity === 'medium' ? 95 : 165;
   }
 
   private pushParticle(item: ParticleItem): void {
@@ -449,7 +449,8 @@ export class VisualEffects {
   }
 
   spawnScratchMark(x: number, z: number): void {
-    if (this.scratches.length > 90) {
+    const maxScratches = this.particleDensity === 'low' ? 50 : this.particleDensity === 'medium' ? 70 : 90;
+    while (this.scratches.length >= maxScratches) {
       const oldest = this.scratches.shift()!;
       this.scene.remove(oldest.mesh);
       oldest.mat.dispose();
@@ -486,7 +487,8 @@ export class VisualEffects {
   }
 
   spawnBloodPool(x: number, z: number): void {
-    if (this.bloodPools.length > 75) {
+    const maxBlood = this.particleDensity === 'low' ? 36 : this.particleDensity === 'medium' ? 55 : 75;
+    while (this.bloodPools.length >= maxBlood) {
       const oldest = this.bloodPools.shift()!;
       this.scene.remove(oldest.mesh);
       oldest.mat.dispose();

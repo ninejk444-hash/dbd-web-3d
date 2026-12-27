@@ -364,6 +364,7 @@ export class Game {
   private applyLiveSettings(s: GameSettings): void {
     this.renderEngine.applyGraphicsSettings({
       graphicsPreset: s.graphicsPreset,
+      renderScale: s.renderScale,
       shadowQuality: s.shadowQuality,
       postProcessing: s.postProcessing,
       particleDensity: s.particleDensity,
@@ -386,6 +387,7 @@ export class Game {
     this.maxFps = s.maxFps;
     this.lastRenderStamp = 0;
     this.hud.setMaxFps(s.maxFps);
+    this.hud.setGraphicsPreset(s.graphicsPreset);
   }
 
   private async runBootLoadingSequence(): Promise<void> {
@@ -523,6 +525,7 @@ export class Game {
     this.currentMapId = mapId;
     this.currentMapSeed = targetSeed;
     this.renderEngine.applyMapTheme(getMapLayout(mapId).theme);
+    this.renderEngine.syncSceneLightBudget();
   }
 
   private async startBotTrial(settings: TrialSettings): Promise<void> {

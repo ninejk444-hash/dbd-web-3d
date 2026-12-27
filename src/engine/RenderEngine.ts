@@ -4,7 +4,12 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import type { GraphicsPreset, ParticleDensity, ShadowQuality } from '../core/SettingsManager';
+import type {
+  GraphicsPreset,
+  ParticleDensity,
+  RenderScaleOption,
+  ShadowQuality,
+} from '../core/SettingsManager';
 import type { MapThemeBlueprint } from '../world/MapLayoutData';
 import { TextureFactory } from './TextureFactory';
 
@@ -86,10 +91,11 @@ export class RenderEngine {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public readonly renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer;
-  private bloomPass: UnrealBloomPass;
-  private horrorPass: ShaderPass;
-  private postProcessingEnabled = true;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private horrorPass: ShaderPass | null = null;
+  private postProcessingEnabled = false;
+  private currentShadowTint = new THREE.Vector3(0.86, 0.94, 1.08);
 
   private container: HTMLElement;
   private mistParticles: THREE.Points;
@@ -106,9 +112,12 @@ export class RenderEngine {
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private skyMeshes: THREE.Mesh[] = [];
   private contextLost = false;
-  private activeWispCount = 28;
-  private currentShadowQuality: ShadowQuality = 'high';
-  private currentGraphicsPreset: GraphicsPreset = 'high';
+  private activeWispCount = 0;
+  private currentShadowQuality: ShadowQuality = 'off';
+  private currentGraphicsPreset: GraphicsPreset = 'low';
+  private currentRenderScale: RenderScaleOption = 0.75;
+  private baseHemiSkyHex = 0x5578a8;
+  private baseHemiGroundHex = 0x1e2420;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -122,12 +131,14 @@ export class RenderEngine {
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
 
-    this.camera = new THREE.PerspectiveCamera(70, w / h, 0.08, 175);
+    // Tightened far clip plane for low-spec default (fog hides everything past ~70m anyway!)
+    this.camera = new THREE.PerspectiveCamera(70, w / h, 0.08, 96);
     this.scene.add(this.camera);
 
     try {
       this.renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: false,
+        stencil: false,
         powerPreference: 'high-performance',
       });
     } catch (err) {
@@ -137,29 +148,26 @@ export class RenderEngine {
       </div>`;
       throw err;
     }
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0) * this.currentRenderScale);
     this.renderer.setSize(w, h);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.24;
+    this.renderer.toneMappingExposure = 1.26;
     container.appendChild(this.renderer.domElement);
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
 
-    // 1. Procedural Moonlight IBL Environment Map for realistic PBR reflections on skin, metal & wet ground
-    this.setupNightEnvironmentIBL();
-
-    // 2. Key Moonlight + Cold Sky Fill + Subtle Back Rim Light (balanced horror clarity!)
-    this.hemiLight = new THREE.HemisphereLight(0x5578a8, 0x1e2420, 0.96);
+    // 1. Key Moonlight + Cold Sky Fill + Subtle Back Rim Light (balanced low-spec visibility without heavy IBL!)
+    this.hemiLight = new THREE.HemisphereLight(0x5578a8, 0x1e2420, 1.24);
     this.scene.add(this.hemiLight);
 
-    this.moonLight = new THREE.DirectionalLight(0x9bc2f2, 1.68);
+    this.moonLight = new THREE.DirectionalLight(0x9bc2f2, 1.85);
     this.moonLight.position.set(36, 52, -28);
-    this.moonLight.castShadow = true;
-    this.moonLight.shadow.mapSize.width = 2048;
-    this.moonLight.shadow.mapSize.height = 2048;
+    this.moonLight.castShadow = false;
+    this.moonLight.shadow.mapSize.width = 512;
+    this.moonLight.shadow.mapSize.height = 512;
     this.moonLight.shadow.camera.near = 10;
     this.moonLight.shadow.camera.far = 145;
     const d = 52;
@@ -171,61 +179,84 @@ export class RenderEngine {
     this.moonLight.shadow.normalBias = 0.025;
     this.scene.add(this.moonLight);
 
-    // Subtle warm distant rim light so silhouettes pop in the dark
-    this.rimLight = new THREE.DirectionalLight(0x475c7a, 0.56);
+    // Subtle warm distant rim light so silhouettes pop cleanly even with 0 map PointLights
+    this.rimLight = new THREE.DirectionalLight(0x475c7a, 0.72);
     this.rimLight.position.set(-40, 24, 38);
     this.scene.add(this.rimLight);
 
-    // 3. Night Sky Moon + Floating Ash Embers + Low Creeping Ground Mist
+    // 2. Night Sky Moon + Floating Ash Embers + Low Creeping Ground Mist (hidden by default on Low preset!)
     this.createNightSky();
     const { points, positions } = this.createMistParticles();
     this.mistParticles = points;
     this.mistPositions = positions;
+    this.mistParticles.visible = false;
     this.scene.add(this.mistParticles);
     this.createGroundFogWisps();
-
-    // 4. Cinematic Post-Processing Pipeline (Render -> UnrealBloom -> HorrorGrade -> Output)
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.34, 0.55, 0.8);
-    this.composer.addPass(this.bloomPass);
-
-    this.horrorPass = new ShaderPass(HorrorGradeShader);
-    this.composer.addPass(this.horrorPass);
-
-    this.composer.addPass(new OutputPass());
+    for (const wisp of this.groundFogWisps) {
+      wisp.mesh.visible = false;
+    }
 
     window.addEventListener('resize', this.handleResize);
   }
 
   /**
-   * Builds a procedural HDRI-like night skybox with moonlight hotspot via PMREMGenerator
-   * so PBR metallic, wet mud, skin, and GLB character shaders reflect realistic night light.
+   * Lazily initializes EffectComposer + half-resolution UnrealBloomPass ONLY when Post-FX is turned ON!
+   * Saves 30-50MB VRAM and full shader compilation cost on low-spec computers.
+   */
+  private ensurePostProcessing(): void {
+    if (this.composer) return;
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(w, h);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+
+    // Half-resolution bloom yields virtually identical atmospheric glow at ~4x lower GPU fillrate!
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5))),
+      0.32,
+      0.55,
+      0.82,
+    );
+    this.composer.addPass(this.bloomPass);
+
+    this.horrorPass = new ShaderPass(HorrorGradeShader);
+    (this.horrorPass.uniforms.uShadowTint.value as THREE.Vector3).copy(this.currentShadowTint);
+    this.composer.addPass(this.horrorPass);
+
+    this.composer.addPass(new OutputPass());
+  }
+
+  /**
+   * Lazily builds the PMREM night IBL environment ONLY on High / Ultra presets so low-spec GPUs
+   * skip expensive IBL specular cube-map sampling on every single PBR pixel!
    */
   private setupNightEnvironmentIBL(): void {
+    if (this.envRenderTarget) {
+      this.scene.environment = this.envRenderTarget.texture;
+      this.scene.environmentIntensity = 0.65;
+      return;
+    }
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(0x0c1421);
 
-    // Horizon misty glow band
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(40, 24, 16),
+      new THREE.SphereGeometry(40, 16, 12),
       new THREE.MeshBasicMaterial({ color: 0x162438, side: THREE.BackSide }),
     );
     envScene.add(skyDome);
 
-    // Bright pale moon disc for crisp specular reflections on metal/eyes/wet mud
     const moonDisc = new THREE.Mesh(
-      new THREE.SphereGeometry(5, 16, 16),
+      new THREE.SphereGeometry(5, 12, 12),
       new THREE.MeshBasicMaterial({ color: 0xd8ebff }),
     );
     moonDisc.position.set(18, 22, -16);
     envScene.add(moonDisc);
 
-    // Warm foundry ember reflection from opposite side
     const warmBounce = new THREE.Mesh(
-      new THREE.SphereGeometry(6, 12, 12),
+      new THREE.SphereGeometry(6, 10, 10),
       new THREE.MeshBasicMaterial({ color: 0x4d2616 }),
     );
     warmBounce.position.set(-18, 5, 16);
@@ -281,8 +312,9 @@ export class RenderEngine {
     } else {
       this.scene.fog = new THREE.FogExp2(theme.fogColor, theme.fogDensity);
     }
-    this.hemiLight.color.setHex(theme.hemiSkyColor);
-    this.hemiLight.groundColor.setHex(theme.hemiGroundColor);
+    this.baseHemiSkyHex = theme.hemiSkyColor;
+    this.baseHemiGroundHex = theme.hemiGroundColor;
+    this.applyBaseLightingBalance();
     this.moonLight.color.setHex(theme.moonLightColor);
     this.rimLight.color.setHex(theme.rimLightColor);
     this.moonMat?.color.setHex(theme.moonColor);
@@ -296,17 +328,14 @@ export class RenderEngine {
     const mistMat = this.mistParticles.material as THREE.PointsMaterial;
     mistMat.color.setHex(theme.mistColor);
     this.fogWispMat?.color.setHex(theme.mistColor);
+    this.currentShadowTint.set(theme.shadowTint[0], theme.shadowTint[1], theme.shadowTint[2]);
     if (this.horrorPass?.uniforms?.uShadowTint) {
-      (this.horrorPass.uniforms.uShadowTint.value as THREE.Vector3).set(
-        theme.shadowTint[0],
-        theme.shadowTint[1],
-        theme.shadowTint[2],
-      );
+      (this.horrorPass.uniforms.uShadowTint.value as THREE.Vector3).copy(this.currentShadowTint);
     }
   }
 
   private createMistParticles(): { points: THREE.Points; positions: Float32Array } {
-    const count = 460;
+    const count = 240;
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       positions[i * 3] = (Math.random() - 0.5) * 86;
@@ -343,7 +372,7 @@ export class RenderEngine {
     this.fogWispMat = mat;
 
     const geo = new THREE.PlaneGeometry(18, 18);
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 20; i++) {
       const mesh = new THREE.Mesh(geo, mat);
       const baseY = 0.28 + (i % 4) * 0.22;
       mesh.rotation.x = -Math.PI / 2;
@@ -366,60 +395,142 @@ export class RenderEngine {
 
   setPostProcessingEnabled(enabled: boolean): void {
     this.postProcessingEnabled = enabled;
+    if (enabled) {
+      this.ensurePostProcessing();
+    }
   }
 
   isPostProcessingEnabled(): boolean {
     return this.postProcessingEnabled;
   }
 
+  /**
+   * Enforces a strict real-time PointLight shader budget per graphics preset so low-spec GPUs
+   * never evaluate 40+ dynamic PBR PointLights per pixel (all glowing emissive bulbs, overhead
+   * Generator volumetric cones, doorway light spills & Killer Red Stain remain 100% visible!).
+   */
+  syncSceneLightBudget(target: THREE.Object3D = this.scene): void {
+    const preset = this.currentGraphicsPreset;
+    target.traverse((obj) => {
+      if (!(obj instanceof THREE.PointLight)) return;
+      const tier = obj.userData?.lightTier as 'hook' | 'decorative' | 'gameplay' | 'studio' | undefined;
+      if (!tier || tier === 'studio') return;
+      if (preset === 'low') {
+        obj.visible = false;
+      } else if (preset === 'medium') {
+        obj.visible = tier === 'gameplay';
+      } else if (preset === 'high') {
+        obj.visible = tier !== 'hook';
+      } else {
+        obj.visible = true;
+      }
+    });
+  }
+
+  /**
+   * Compensates ambient fill light smoothly when PMREM IBL & map PointLights are disabled on Low/Medium
+   * so vertical walls, loop props, and characters stay crisp and readable with ZERO extra GPU cost!
+   */
+  private applyBaseLightingBalance(): void {
+    const preset = this.currentGraphicsPreset;
+    const useIbl = preset === 'high' || preset === 'ultra';
+    this.hemiLight.color.setHex(this.baseHemiSkyHex);
+    this.hemiLight.groundColor.setHex(this.baseHemiGroundHex);
+
+    if (useIbl) {
+      this.hemiLight.intensity = 0.96;
+      this.moonLight.intensity = 1.68;
+      this.rimLight.intensity = 0.56;
+      this.renderer.toneMappingExposure = 1.24;
+    } else if (preset === 'low') {
+      // Gently lift ground fill toward sky tone so shaded metal/brick walls never crush to pure black without IBL
+      this.hemiLight.groundColor.lerp(this.hemiLight.color, 0.34);
+      this.hemiLight.intensity = 1.62;
+      this.moonLight.intensity = 1.95;
+      this.rimLight.intensity = 0.98;
+      this.renderer.toneMappingExposure = 1.34;
+    } else {
+      this.hemiLight.groundColor.lerp(this.hemiLight.color, 0.18);
+      this.hemiLight.intensity = 1.32;
+      this.moonLight.intensity = 1.8;
+      this.rimLight.intensity = 0.78;
+      this.renderer.toneMappingExposure = 1.28;
+    }
+  }
+
   applyGraphicsSettings(opts: {
     graphicsPreset: GraphicsPreset;
+    renderScale?: RenderScaleOption;
     shadowQuality: ShadowQuality;
     postProcessing: boolean;
     particleDensity: ParticleDensity;
     fov: number;
   }): void {
-    // 1. Live Camera FOV
-    if (Math.abs(this.camera.fov - opts.fov) > 0.1) {
+    const preset = opts.graphicsPreset;
+    const renderScale = opts.renderScale ?? this.currentRenderScale;
+    const targetFar = preset === 'low' ? 96 : preset === 'medium' ? 118 : preset === 'high' ? 148 : 175;
+
+    // 1. Live Camera FOV & Frustum Far Clipping (culls fog-occluded geometry on low-spec GPUs!)
+    if (Math.abs(this.camera.fov - opts.fov) > 0.1 || Math.abs(this.camera.far - targetFar) > 0.5) {
       this.camera.fov = opts.fov;
+      this.camera.far = targetFar;
       this.camera.updateProjectionMatrix();
     }
 
-    // 2. Pixel Ratio scaled by Graphics Preset
+    // 2. Pixel Ratio scaled by Graphics Preset & explicit Render Scale (60%-100%)
     const dpr = window.devicePixelRatio || 1;
-    const maxDpr =
-      opts.graphicsPreset === 'low'
-        ? 1.0
-        : opts.graphicsPreset === 'medium'
-          ? 1.35
-          : opts.graphicsPreset === 'high'
-            ? 1.75
-            : 2.0;
-    const targetPr = Math.min(dpr, maxDpr);
+    const maxDpr = preset === 'low' ? 1.0 : preset === 'medium' ? 1.0 : preset === 'high' ? 1.5 : 2.0;
+    const targetPr = Math.max(0.5, Math.min(dpr, maxDpr) * renderScale);
+    const presetChanged = this.currentGraphicsPreset !== preset;
     if (
-      this.currentGraphicsPreset !== opts.graphicsPreset ||
-      Math.abs(this.renderer.getPixelRatio() - targetPr) > 0.05
+      presetChanged ||
+      this.currentRenderScale !== renderScale ||
+      Math.abs(this.renderer.getPixelRatio() - targetPr) > 0.03
     ) {
-      this.currentGraphicsPreset = opts.graphicsPreset;
+      this.currentGraphicsPreset = preset;
+      this.currentRenderScale = renderScale;
       this.renderer.setPixelRatio(targetPr);
-      this.composer.setPixelRatio(targetPr);
+      this.composer?.setPixelRatio(targetPr);
       this.handleResize();
     }
 
-    // 3. Post-Processing toggle (Bloom + Horror Film Grain + CSS 35mm overlay)
+    // 3. Environment IBL + Base Lighting Compensation (zero IBL cost on Low/Medium, crisp clarity!)
+    const useIbl = preset === 'high' || preset === 'ultra';
+    if (useIbl) {
+      this.setupNightEnvironmentIBL();
+    } else {
+      this.scene.environment = null;
+    }
+    this.applyBaseLightingBalance();
+
+    // 4. Dynamic PointLight Budget across all map landmarks, hooks, generators & gates
+    this.syncSceneLightBudget(this.scene);
+
+    // 5. Post-Processing toggle (lazily allocated ONLY when turned ON!)
     this.postProcessingEnabled = opts.postProcessing;
+    if (opts.postProcessing) {
+      this.ensurePostProcessing();
+    }
     const filmGrainEl = document.getElementById('horror-film-grain');
     if (filmGrainEl) {
       filmGrainEl.style.display = opts.postProcessing ? '' : 'none';
     }
 
-    // 4. Shadow Quality (Off / 512 / 1024 / 2048)
+    // 6. Shadow Quality (Off / 512 Basic / 1024 PCF / 2048 PCFSoft)
     if (this.currentShadowQuality !== opts.shadowQuality) {
       const wasEnabled = this.renderer.shadowMap.enabled;
+      const prevType = this.renderer.shadowMap.type;
       const nextEnabled = opts.shadowQuality !== 'off';
+      const nextType =
+        opts.shadowQuality === 'low'
+          ? THREE.BasicShadowMap
+          : opts.shadowQuality === 'medium'
+            ? THREE.PCFShadowMap
+            : THREE.PCFSoftShadowMap;
       this.currentShadowQuality = opts.shadowQuality;
 
       this.renderer.shadowMap.enabled = nextEnabled;
+      this.renderer.shadowMap.type = nextType;
       this.moonLight.castShadow = nextEnabled;
       if (nextEnabled) {
         const res = opts.shadowQuality === 'low' ? 512 : opts.shadowQuality === 'medium' ? 1024 : 2048;
@@ -431,7 +542,7 @@ export class RenderEngine {
       }
       this.renderer.shadowMap.needsUpdate = true;
 
-      if (wasEnabled !== nextEnabled) {
+      if (wasEnabled !== nextEnabled || (nextEnabled && prevType !== nextType)) {
         this.scene.traverse((obj) => {
           if (!(obj instanceof THREE.Mesh)) return;
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -442,13 +553,13 @@ export class RenderEngine {
       }
     }
 
-    // 5. Atmosphere Mist & Ground Fog Wisp Density
-    this.mistParticles.visible = opts.particleDensity !== 'low';
+    // 7. Atmosphere Mist & Ground Fog Wisp Density (0 mist + 0 wisps on Low to eliminate overdraw!)
+    this.mistParticles.visible = opts.particleDensity === 'high';
     this.activeWispCount =
       opts.particleDensity === 'low'
-        ? Math.min(8, this.groundFogWisps.length)
+        ? 0
         : opts.particleDensity === 'medium'
-          ? Math.min(16, this.groundFogWisps.length)
+          ? Math.min(8, this.groundFogWisps.length)
           : this.groundFogWisps.length;
     for (let i = 0; i < this.groundFogWisps.length; i++) {
       this.groundFogWisps[i].mesh.visible = i < this.activeWispCount;
@@ -456,7 +567,9 @@ export class RenderEngine {
   }
 
   updateAtmosphere(dt: number, elapsed: number): void {
-    this.horrorPass.uniforms.uTime.value = elapsed;
+    if (this.horrorPass) {
+      this.horrorPass.uniforms.uTime.value = elapsed;
+    }
 
     // Floating mist/ash embers (skip buffer upload when hidden on Low preset)
     if (this.mistParticles.visible) {
@@ -488,7 +601,7 @@ export class RenderEngine {
 
   render(): void {
     if (this.contextLost) return;
-    if (this.postProcessingEnabled) {
+    if (this.postProcessingEnabled && this.composer) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -503,7 +616,9 @@ export class RenderEngine {
 
   private handleContextRestored = (): void => {
     this.contextLost = false;
-    this.setupNightEnvironmentIBL();
+    if (this.currentGraphicsPreset === 'high' || this.currentGraphicsPreset === 'ultra') {
+      this.setupNightEnvironmentIBL();
+    }
     this.handleResize();
     console.info('[RenderEngine] WebGL context restored');
   };
@@ -514,8 +629,12 @@ export class RenderEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
-    this.bloomPass.setSize(w, h);
+    if (this.composer) {
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    }
   };
 
   dispose(): void {
@@ -534,8 +653,8 @@ export class RenderEngine {
     }
     this.skyMeshes = [];
     this.envRenderTarget?.dispose();
-    this.bloomPass.dispose();
-    this.composer.dispose();
+    this.bloomPass?.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
   }
 }

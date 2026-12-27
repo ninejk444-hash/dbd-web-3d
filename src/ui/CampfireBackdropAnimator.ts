@@ -74,6 +74,8 @@ export class CampfireBackdropAnimator {
   private lastNow = 0;
   private lastRenderStamp = 0;
   private maxFps = 120;
+  private lowSpecMode = true;
+  private mediumSpecMode = false;
   private elapsed = 0;
   private width = 1280;
   private height = 720;
@@ -130,17 +132,28 @@ export class CampfireBackdropAnimator {
   private handleResize = (): void => {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    const maxDpr = this.lowSpecMode ? 0.85 : this.mediumSpecMode ? 1.0 : 1.5;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.width = w;
     this.height = h;
-    this.canvas.width = Math.round(w * dpr);
-    this.canvas.height = Math.round(h * dpr);
+    this.canvas.width = Math.max(1, Math.round(w * dpr));
+    this.canvas.height = Math.max(1, Math.round(h * dpr));
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
 
   setMaxFps(limit: number): void {
     this.maxFps = Math.max(30, Math.min(120, Math.round(limit)));
     this.lastRenderStamp = 0;
+  }
+
+  setGraphicsPreset(preset: 'low' | 'medium' | 'high' | 'ultra'): void {
+    const nextLow = preset === 'low';
+    const nextMed = preset === 'medium';
+    if (this.lowSpecMode === nextLow && this.mediumSpecMode === nextMed) return;
+    this.lowSpecMode = nextLow;
+    this.mediumSpecMode = nextMed;
+    this.handleResize();
+    this.seedAtmosphere();
   }
 
   setActive(active: boolean): void {
@@ -157,10 +170,11 @@ export class CampfireBackdropAnimator {
   }
 
   private seedAtmosphere(): void {
-    // Drifting dead-forest ash & glowing cinders (replaces cheerful snow!)
+    // Drifting dead-forest ash & glowing cinders (scaled down cleanly for low-spec CPUs!)
+    const ashCount = this.lowSpecMode ? 42 : this.mediumSpecMode ? 72 : 115;
     this.ashFlakes = [];
-    for (let i = 0; i < 115; i++) {
-      const depth = i < 65 ? 0.35 + Math.random() * 0.4 : 0.75 + Math.random() * 0.65;
+    for (let i = 0; i < ashCount; i++) {
+      const depth = i < ashCount * 0.56 ? 0.35 + Math.random() * 0.4 : 0.75 + Math.random() * 0.65;
       this.ashFlakes.push({
         x: Math.random() * this.width,
         y: Math.random() * this.height,
@@ -175,8 +189,9 @@ export class CampfireBackdropAnimator {
       });
     }
 
+    const fogCount = this.lowSpecMode ? 6 : this.mediumSpecMode ? 11 : 18;
     this.fogBanks = [];
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < fogCount; i++) {
       this.fogBanks.push({
         x: Math.random() * (this.width + 520) - 260,
         y: this.height * (0.46 + Math.random() * 0.54),
@@ -221,7 +236,8 @@ export class CampfireBackdropAnimator {
   }
 
   private spawnEmber(fireX: number, fireY: number, scale: number, nearKiller = false): void {
-    if (this.embers.length >= 110) return;
+    const cap = this.lowSpecMode ? 36 : this.mediumSpecMode ? 68 : 110;
+    if (this.embers.length >= cap) return;
     this.embers.push({
       x: fireX + (Math.random() - 0.5) * (nearKiller ? 120 : 38) * scale,
       y: fireY + (Math.random() - 0.5) * (nearKiller ? 90 : 18) * scale,
@@ -237,7 +253,8 @@ export class CampfireBackdropAnimator {
   }
 
   private spawnSmoke(x: number, y: number, scale: number, crimson: boolean): void {
-    if (this.smokes.length >= 34) return;
+    const cap = this.lowSpecMode ? 12 : this.mediumSpecMode ? 22 : 34;
+    if (this.smokes.length >= cap) return;
     this.smokes.push({
       x: x + (Math.random() - 0.5) * (crimson ? 65 : 20) * scale,
       y: y - (crimson ? 10 : 28) * scale,
@@ -304,7 +321,9 @@ export class CampfireBackdropAnimator {
     }
     this.rafId = requestAnimationFrame(this.loop);
 
-    const frameIntervalMs = 1000 / this.maxFps;
+    // Cap 2D lobby canvas FPS conservatively so low-spec laptops stay cool & responsive in menus
+    const effectiveFps = Math.min(this.maxFps, this.lowSpecMode ? 30 : this.mediumSpecMode ? 45 : 60);
+    const frameIntervalMs = 1000 / effectiveFps;
     if (this.lastRenderStamp > 0) {
       const sinceLastMs = now - this.lastRenderStamp;
       if (sinceLastMs < frameIntervalMs - 0.75) {
@@ -488,9 +507,10 @@ export class CampfireBackdropAnimator {
       ctx.fill();
     }
 
-    // 11 Dancing Campfire Flame Tongues
-    for (let i = 0; i < 11; i++) {
-      const norm = (i / 10) * 2 - 1;
+    // Dancing Campfire Flame Tongues (trimmed on Low preset for crisp 2D canvas speed)
+    const flameCount = this.lowSpecMode ? 6 : 11;
+    for (let i = 0; i < flameCount; i++) {
+      const norm = (i / Math.max(1, flameCount - 1)) * 2 - 1;
       const sway = Math.sin(t * (7.5 + i * 0.9) + i * 1.6) * 8 * rect.scale;
       const stretch = 0.8 + Math.sin(t * (10.8 + i * 1.2) + i) * 0.28;
       const baseX = fireX + norm * 19 * rect.scale;

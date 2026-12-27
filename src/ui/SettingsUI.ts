@@ -5,6 +5,7 @@ import {
   type KeyAction,
   type MaxFpsLimit,
   type ParticleDensity,
+  type RenderScaleOption,
   type SettingsManager,
   type ShadowQuality,
 } from '../core/SettingsManager';
@@ -250,12 +251,12 @@ export class SettingsUI {
         <div class="set-row">
           <div class="set-info">
             <div class="set-label">พรีเซ็ตคุณภาพกราฟิก (Graphics Preset)</div>
-            <div class="set-desc">ปรับสมดุลความสวยของแสงเงาและเฟรมเรตอัตโนมัติ (มีผลทันที)</div>
+            <div class="set-desc">ค่าเริ่มต้นปรับให้เหมาะกับเครื่องสเปกต่ำเพื่อความลื่นไหลสูงสุด (เปลี่ยนได้ทันที)</div>
           </div>
           <div class="set-control pill-toggle-group">
             ${(
               [
-                ['low', 'ต่ำ (Low)'],
+                ['low', 'ต่ำ (ลื่นสุด)'],
                 ['medium', 'กลาง (Med)'],
                 ['high', 'สูง (High)'],
                 ['ultra', 'สูงสุด (Ultra)'],
@@ -264,6 +265,28 @@ export class SettingsUI {
               .map(
                 ([id, label]) =>
                   `<button class="toggle-pill ${s.graphicsPreset === id ? 'active' : ''}" data-preset="${id}">${label}</button>`,
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">ความละเอียดฉาก 3D (Render Scale)</div>
+            <div class="set-desc">ลดสเกลภาพ 3D ช่วยเพิ่ม FPS มหาศาลบนการ์ดจอออนบอร์ด โดยตัวหนังสือและ HUD ยังคมชัด 100%</div>
+          </div>
+          <div class="set-control pill-toggle-group">
+            ${(
+              [
+                [0.6, '60% (ประหยัดสุด)'],
+                [0.75, '75% (แนะนำ)'],
+                [0.85, '85%'],
+                [1.0, '100% (คมสุด)'],
+              ] as const
+            )
+              .map(
+                ([scale, label]) =>
+                  `<button class="toggle-pill ${s.renderScale === scale ? 'active' : ''}" data-rscale="${scale}">${label}</button>`,
               )
               .join('')}
           </div>
@@ -494,6 +517,15 @@ export class SettingsUI {
     this.cardEl.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.manager.applyGraphicsPreset(btn.dataset.preset as GraphicsPreset);
+        this.render();
+      });
+    });
+
+    this.cardEl.querySelectorAll<HTMLButtonElement>('[data-rscale]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = Number(btn.dataset.rscale);
+        const scale: RenderScaleOption = val === 0.6 ? 0.6 : val === 0.75 ? 0.75 : val === 0.85 ? 0.85 : 1.0;
+        this.manager.update({ renderScale: scale });
         this.render();
       });
     });

@@ -118,10 +118,12 @@ export class PlayerController {
 
     // Dedicated cinematic key & rim lights activated ONLY during Model Studio 360° inspection
     this.studioKeyLight = new THREE.PointLight(0xe4f0ff, 5.2, 10, 1.3);
+    this.studioKeyLight.userData.lightTier = 'studio';
     this.studioKeyLight.visible = false;
     this.scene.add(this.studioKeyLight);
 
     this.studioRimLight = new THREE.PointLight(0xff7852, 3.2, 9, 1.4);
+    this.studioRimLight.userData.lightTier = 'studio';
     this.studioRimLight.visible = false;
     this.scene.add(this.studioRimLight);
 

@@ -378,6 +378,7 @@ export class MapBuilder {
 
     for (const lt of layout.structures.lights) {
       const pl = new THREE.PointLight(lt.color, lt.intensity, lt.distance, lt.decay);
+      pl.userData.lightTier = 'decorative';
       pl.position.set(lt.x, lt.y, lt.z);
       root.add(pl);
     }
@@ -684,14 +685,19 @@ export class MapBuilder {
       this.collision.addCylinder(bx, bz, 0.42, 1.1, 'prop', false);
     });
 
-    // Distant silhouette tree ring OUTSIDE perimeter wall (sparse around Asylum wings, dense around Catacombs)
-    const outerCount = layout.id === 'blood_asylum' ? 18 : layout.id === 'graveyard_woods' ? 42 : 30;
+    // Distant silhouette tree ring OUTSIDE perimeter wall (trimmed count & no shadow casting for low-spec FPS!)
+    const outerCount = layout.id === 'blood_asylum' ? 12 : layout.id === 'graveyard_woods' ? 24 : 18;
     for (let i = 0; i < outerCount; i++) {
       const angle = (i / outerCount) * Math.PI * 2;
       const dist = 48 + (i % 4) * 5;
       const tx = Math.cos(angle) * dist;
       const tz = Math.sin(angle) * dist;
       const tree = createBiomeTree(layout.id, i + 40);
+      tree.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.castShadow = false;
+        }
+      });
       tree.position.set(tx, 0, tz);
       tree.scale.setScalar(1.35);
       root.add(tree);
