@@ -1,10 +1,12 @@
-import type { GameRole } from '../core/GameConfig';
+import type { GameRole, KillerId } from '../core/GameConfig';
 import { ALL_DBD_ANIM_STATES, type DBDAnimState } from '../engine/CharacterAnimationController';
 import type { CharacterVisualInfo } from '../game/PlayerController';
+import { KILLERS_LIST } from '../killers/KillersData';
 
 export interface ModelStudioCallbacks {
   onClose: () => void;
   onSwitchRole: (role: GameRole) => void;
+  onSelectKillerPreset?: (killerId: KillerId) => void;
   onRescanPublicModels: () => Promise<void>;
   onUploadCharacterFile: (role: GameRole, file: File) => Promise<void>;
   onUploadAnimFiles: (role: GameRole, files: FileList) => Promise<void>;
@@ -23,10 +25,12 @@ export class ModelStudioUI {
   private animGridEl!: HTMLElement;
   private roleSurvBtn!: HTMLButtonElement;
   private roleKillBtn!: HTMLButtonElement;
+  private killerPresetRow!: HTMLElement;
   private ppBtn!: HTMLButtonElement;
   private modelFileInput!: HTMLInputElement;
   private animFileInput!: HTMLInputElement;
   private currentRole: GameRole = 'survivor';
+  private currentKillerId: KillerId = 'trapper';
   private activePreview: DBDAnimState | null = 'idle';
   private visible = false;
 
@@ -59,7 +63,13 @@ export class ModelStudioUI {
           <div class="studio-label">1. เลือกฝั่งตัวละครที่กำลังพรีวิว</div>
           <div class="studio-role-tabs">
             <button id="studio-tab-survivor" class="studio-tab active">Survivor (1.72m)</button>
-            <button id="studio-tab-killer" class="studio-tab">Killer: Ironjaw (2.02m)</button>
+            <button id="studio-tab-killer" class="studio-tab">Killers (5 ตัว)</button>
+          </div>
+          <div id="studio-killer-presets" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+            ${KILLERS_LIST.map(
+              (k) =>
+                `<button class="studio-tab studio-killer-btn" data-killer="${k.id}" style="flex:1 1 30%;font-size:11px;padding:6px 6px;">${k.nameEn.replace(/^The\s+/, '')}</button>`,
+            ).join('')}
           </div>
         </div>
 
@@ -101,6 +111,7 @@ export class ModelStudioUI {
     this.animGridEl = this.container.querySelector('#studio-anim-grid')!;
     this.roleSurvBtn = this.container.querySelector('#studio-tab-survivor')!;
     this.roleKillBtn = this.container.querySelector('#studio-tab-killer')!;
+    this.killerPresetRow = this.container.querySelector('#studio-killer-presets')!;
     this.ppBtn = this.container.querySelector('#studio-pp-btn')!;
     this.modelFileInput = this.container.querySelector('#studio-file-model')!;
     this.animFileInput = this.container.querySelector('#studio-file-anims')!;
@@ -130,6 +141,12 @@ export class ModelStudioUI {
 
     this.roleSurvBtn.addEventListener('click', () => this.callbacks.onSwitchRole('survivor'));
     this.roleKillBtn.addEventListener('click', () => this.callbacks.onSwitchRole('killer'));
+    this.killerPresetRow.querySelectorAll<HTMLButtonElement>('.studio-killer-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kid = btn.dataset.killer as KillerId;
+        this.callbacks.onSelectKillerPreset?.(kid);
+      });
+    });
 
     this.container.querySelector('#studio-rescan-btn')?.addEventListener('click', async () => {
       this.setStatus('กำลังสแกนโฟลเดอร์ public/models/ ...');
@@ -216,10 +233,14 @@ export class ModelStudioUI {
 
   updateInfo(info: CharacterVisualInfo, activeAnim: DBDAnimState | null, postEnabled: boolean): void {
     this.currentRole = info.role;
+    this.currentKillerId = info.killerId;
     this.activePreview = activeAnim ?? 'idle';
 
     this.roleSurvBtn.classList.toggle('active', info.role === 'survivor');
     this.roleKillBtn.classList.toggle('active', info.role === 'killer');
+    this.killerPresetRow.querySelectorAll<HTMLButtonElement>('.studio-killer-btn').forEach((btn) => {
+      btn.classList.toggle('active', info.role === 'killer' && btn.dataset.killer === this.currentKillerId);
+    });
     this.ppBtn.textContent = `Post-FX: ${postEnabled ? 'เปิด' : 'ปิด'}`;
 
     if (info.isCustomModel && info.report) {

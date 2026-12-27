@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { EventBus } from '../core/EventBus';
-import { GAME_CONFIG, type GameRole, type MovementStance } from '../core/GameConfig';
+import { GAME_CONFIG, type GameRole, type KillerId, type MovementStance } from '../core/GameConfig';
 import type { ActorState, PlayerCommand } from '../core/Types';
 import type { AnimationReport, DBDAnimState } from '../engine/CharacterAnimationController';
 import type { LoadedCharacterAsset } from '../engine/CharacterAssetManager';
@@ -9,15 +9,17 @@ import {
   animateArticulatedRig,
   type ArticulatedCharacterRig,
   createKillerRedStain,
-  createKillerViewModel,
+  createKillerRigById,
+  createKillerViewModelById,
   createSurvivorRig,
-  createTrapperRig,
   disposeObject3D,
 } from '../engine/ProceduralModels';
+import { KILLER_BY_ID } from '../killers/KillersData';
 import type { CollisionWorld } from '../world/CollisionWorld';
 
 export interface CharacterVisualInfo {
   role: GameRole;
+  killerId: KillerId;
   isCustomModel: boolean;
   sourceLabel: string;
   facingOffsetDeg: number;
@@ -103,11 +105,11 @@ export class PlayerController {
     };
 
     this.survivorFallbackRig = createSurvivorRig(0x3a526e);
-    this.killerFallbackRig = createTrapperRig();
+    this.killerFallbackRig = createKillerRigById('trapper');
     this.scene.add(this.survivorFallbackRig.root);
     this.scene.add(this.killerFallbackRig.root);
 
-    this.killerViewModel = createKillerViewModel();
+    this.killerViewModel = createKillerViewModelById('trapper').root;
     this.camera.add(this.killerViewModel);
 
     const stain = createKillerRedStain();
@@ -159,24 +161,48 @@ export class PlayerController {
     asset.facingOffsetY = (asset.facingOffsetY + Math.PI) % (Math.PI * 2);
   }
 
+  setKillerPreset(killerId: KillerId): void {
+    if (this.state.killerId === killerId) return;
+    this.state.killerId = killerId;
+
+    this.scene.remove(this.killerFallbackRig.root);
+    disposeObject3D(this.killerFallbackRig.root);
+    this.killerFallbackRig = createKillerRigById(killerId);
+    this.killerFallbackRig.root.position.copy(this.state.position);
+    this.killerFallbackRig.root.rotation.y = this.characterFacingYaw + Math.PI;
+    this.scene.add(this.killerFallbackRig.root);
+
+    this.camera.remove(this.killerViewModel);
+    disposeObject3D(this.killerViewModel);
+    this.killerViewModel = createKillerViewModelById(killerId).root;
+    this.camera.add(this.killerViewModel);
+
+    this.killerKinematics = createDefaultKinematicContext(true, killerId);
+    this.applyRoleVisuals();
+  }
+
   getVisualInfo(role: GameRole): CharacterVisualInfo {
     const asset = this.getCustomAsset(role);
+    const killerId: KillerId = this.state.killerId ?? 'trapper';
     if (asset) {
       return {
         role,
+        killerId,
         isCustomModel: true,
         sourceLabel: asset.sourceLabel,
         facingOffsetDeg: Math.round((asset.facingOffsetY * 180) / Math.PI),
         report: asset.animController.getReport(),
       };
     }
+    const killerName = KILLER_BY_ID[killerId]?.nameEn ?? 'The Ironjaw';
     return {
       role,
+      killerId,
       isCustomModel: false,
       sourceLabel:
         role === 'survivor'
           ? 'Fallback: Articulated Survivor (18 Joints Biomechanical)'
-          : 'Fallback: Articulated Trapper (18 Joints Biomechanical)',
+          : `Fallback: ${killerName} (18 Joints Biomechanical)`,
       facingOffsetDeg: 0,
       report: null,
     };

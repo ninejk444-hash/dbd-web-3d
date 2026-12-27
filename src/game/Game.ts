@@ -245,6 +245,11 @@ export class Game {
         this.sandboxPlayer.setRole(role);
         this.refreshStudioPanel();
       },
+      onSelectKillerPreset: (killerId) => {
+        this.sandboxPlayer.setKillerPreset(killerId);
+        this.sandboxPlayer.setRole('killer');
+        this.refreshStudioPanel();
+      },
       onRescanPublicModels: async () => {
         await this.scanAndLoadPublicModels(true);
       },
@@ -902,6 +907,7 @@ export class Game {
     this.uiMode = 'studio';
     this.audio.setSoundtrackMood('lobby');
     this.input.setStudioMode(true);
+    this.sandboxPlayer.setKillerPreset(this.loadoutUI.getLoadout().killerId);
     this.sandboxPlayer.setEnabled(true);
     this.sandboxPlayer.setStudioMode(true);
     this.hud.setMode('studio', false);
