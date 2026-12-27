@@ -29,8 +29,8 @@ export const KILLERS_LIST: ReadonlyArray<KillerDef> = [
     lullabyRadius: 0,
     powerNameEn: 'Jaw Snare',
     powerNameTh: 'กับดักเหล็ก (Jaw Snares)',
-    powerDescTh: 'พกกับดักเหล็กได้สูงสุด 2 ชิ้น (รวม 6 ชิ้นในฉาก) วางดักตามจุด Loop/หน้าต่าง/Pallet เหยื่อเหยียบจะติดกับดักและบาดเจ็บทันที!',
-    controlHintTh: 'คลิกขวา / F ค้าง: วางกับดัก • E ใกล้กับดัก: เก็บกับดัก',
+    powerDescTh: 'พกกับดักได้สูงสุด 2 ชิ้น (วาง 2.0 วิ ได้ Haste +7.5% นาน 5 วิ) ห้ามวางซ้อนใกล้กันเกิน 2.2m และระวังเหยียบกับดักตัวเองจนชะงัก/ทำเหยื่อหลุดบ่า!',
+    controlHintTh: 'คลิกขวา / F ค้าง: วางหรือตั้งกับดักใหม่ (2.0 วิ) • E ใกล้กับดัก: เก็บกลับ',
   },
   {
     id: 'wraith',
@@ -44,8 +44,8 @@ export const KILLERS_LIST: ReadonlyArray<KillerDef> = [
     lullabyRadius: 0,
     powerNameEn: 'Hollow Bell',
     powerNameTh: 'ระฆังวิญญาณ (Hollow Bell)',
-    powerDescTh: 'สั่นระฆังเข้าสู่สถานะล่องหน (Cloak): พรางตัวเกือบโปร่งใส, Terror Radius 0m, วิ่งเร็ว 6.0 m/s และได้สปีดพุ่งโจมตีหลัง Uncloak!',
-    controlHintTh: 'คลิกขวา / F ค้าง: สั่นระฆังเข้า/ออกสถานะล่องหน (Cloak)',
+    powerDescTh: 'ล่องหน 1.5 วิ (วิ่ง 6.0 m/s, ไร้ Terror Radius, ฟัน/อุ้มไม่ได้แต่พังไม้/ข้ามหน้าต่างได้) ปรากฏตัวใช้ 3.0 วิ (เดินช้า 1.6 m/s) แล้วได้พุ่ง 6.9 m/s นาน 1.0 วิ!',
+    controlHintTh: 'คลิกขวา / F ค้าง: สั่นระฆังล่องหน (1.5 วิ) / ปรากฏตัว (3.0 วิ)',
   },
   {
     id: 'huntress',
@@ -59,8 +59,8 @@ export const KILLERS_LIST: ReadonlyArray<KillerDef> = [
     lullabyRadius: 45,
     powerNameEn: 'Throwing Axes',
     powerNameTh: 'ขวานขว้างระยะไกล (5 เล่ม)',
-    powerDescTh: 'ชาร์จแรงขว้างขวานโจมตีระยะไกลข้ามหน้าต่างหรือ Pallet ได้ เติมขวานได้ที่ตู้ Locker และมีเสียงร้องฮัม Lullaby ระยะ 45m!',
-    controlHintTh: 'คลิกขวา / F ค้างแล้วปล่อย: ชาร์จขว้างขวาน • E ที่ตู้ Locker: เติมขวาน',
+    powerDescTh: 'ง้างขวานอย่างน้อย 1.25 วิ (เดินช้า 3.08 m/s) ปาไกลสุด 40 m/s หลังปามีคูลดาวน์ 2.0 วิ (ห้ามฟัน/ปาซ้ำ) กดคลิกซ้ายเพื่อยกเลิก (คูลดาวน์ 1.0 วิ) และเติมขวานที่ Locker 3.0 วิ!',
+    controlHintTh: 'คลิกขวา / F ค้าง ≥1.25 วิแล้วปล่อย: ปาขวาน • คลิกซ้ายขณะง้าง: ยกเลิก • E ที่ Locker: เติมขวาน',
   },
   {
     id: 'hillbilly',
@@ -74,8 +74,8 @@ export const KILLERS_LIST: ReadonlyArray<KillerDef> = [
     lullabyRadius: 0,
     powerNameEn: 'Sawblade Rush',
     powerNameTh: 'เลื่อยคลั่งพุ่งสังหาร + Overdrive',
-    powerDescTh: 'เร่งเลื่อยยนต์พุ่งด้วยความเร็วสูง 9.2–11.0 m/s ฟันทีเดียวล้มทันที (Insta-Down!) และตัดพัง Pallet ที่ขวางทางขาดกระจุย!',
-    controlHintTh: 'คลิกขวา / F ค้าง: เร่งเครื่องและพุ่งด้วยเลื่อยยนต์',
+    powerDescTh: 'เร่งเลื่อย 2.5 วิ (Overdrive 2.0 วิ) พุ่ง 10.1–12.2 m/s ฟันทีเดียวล้ม! เลี้ยวโค้ง (Curve) ได้ 0.75 วิแรกก่อนล็อกมุมเลี้ยว มีคูลดาวน์เก็บเลื่อย 2.5 วิ และชนกำแพงชะงัก 2.5 วิ!',
+    controlHintTh: 'คลิกขวา / F ค้าง: เร่งเครื่องและพุ่งด้วยเลื่อยยนต์ (ปล่อยเพื่อหยุด/คูลดาวน์)',
   },
   {
     id: 'nurse',
@@ -89,8 +89,8 @@ export const KILLERS_LIST: ReadonlyArray<KillerDef> = [
     lullabyRadius: 0,
     powerNameEn: 'Spectral Blink',
     powerNameTh: 'วาร์ปทะลุสิ่งกีดขวาง (Blink • 2 ชาร์จ)',
-    powerDescTh: 'เดินช้ากว่าเหยื่อ (3.85 m/s) แต่สามารถชาร์จวาร์ปทะลุกำแพงและสิ่งกีดขวางได้ไกลถึง 20m พร้อม Chain Blink ต่อเนื่องครั้งที่ 2 ก่อนติดอาการเหนื่อยหอบ (Fatigue)!',
-    controlHintTh: 'คลิกขวา / F ค้างแล้วปล่อย: ชาร์จวาร์ป (Blink) • กดซ้ำใน 1.75 วิ: วาร์ปต่อเนื่อง (Chain Blink)',
+    powerDescTh: 'เดินช้ากว่าเหยื่อ (3.85 m/s) ชาร์จวาร์ปทะลุกำแพงได้ไกล 20m พร้อม Chain Blink ใน 1.5 วิ ก่อนติดอาการเหนื่อยหอบ (Fatigue 2.0–3.5 วิ เดิน 0.96 m/s) ฟื้นชาร์จ 3 วิ/ครั้งหลังหายเหนื่อย!',
+    controlHintTh: 'คลิกขวา / F ค้างแล้วปล่อย: วาร์ป Blink • กดซ้ำใน 1.5 วิ: Chain Blink • คลิกซ้าย: ฟันพิเศษ',
   },
 ];
 

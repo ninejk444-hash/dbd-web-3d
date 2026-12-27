@@ -2,6 +2,7 @@ import type { BotDifficulty, GameRole, HealthState, KillerId, MapId, MovementSta
 import type { SkillCheckSnapshot } from '../core/Types';
 import type { DBDAnimState } from '../engine/CharacterAnimationController';
 import type { SurvivorItemId } from '../items/ItemsData';
+import type { PowerCooldownKind } from '../killers/KillerPowerConfig';
 import type { AnyPerkId, PlayerLoadout } from '../perks/PerksData';
 import type { AnyScoreCategory, PerkTier } from '../progression/ProgressionManager';
 
@@ -170,6 +171,7 @@ export interface NetActorState {
   // Killer unique powers
   trapsCarried: number;
   trapPlaceProgress: number;
+  trapperHasteTimer?: number;
   isCloaked: boolean;
   cloakChannelProgress: number;
   cloakChannelTarget: 'cloak' | 'uncloak' | null;
@@ -183,6 +185,10 @@ export interface NetActorState {
   overdriveCharge: number;
   overdriveTimer: number;
   chainsawBumpTimer: number;
+  chainsawBumpDuration?: number;
+  powerCooldownTimer?: number;
+  powerCooldownDuration?: number;
+  powerCooldownKind?: PowerCooldownKind;
   blinkCharges?: number;
   blinkMaxCharges?: number;
   blinkCharge?: number;
@@ -190,6 +196,7 @@ export interface NetActorState {
   blinkTraveling?: boolean;
   blinkChainTimer?: number;
   blinkFatigueTimer?: number;
+  blinkFatigueDuration?: number;
   blinkUsedCount?: number;
 }
 

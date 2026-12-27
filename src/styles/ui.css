@@ -2376,6 +2376,19 @@ code {
   box-shadow: 0 0 26px rgba(249, 115, 22, 0.6);
 }
 
+.hud-killer-power.cooldown {
+  border-color: rgba(148, 163, 184, 0.55);
+  border-bottom-color: #f59e0b;
+  background: linear-gradient(155deg, rgba(28, 24, 22, 0.94), rgba(11, 10, 12, 0.96));
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.22);
+}
+
+.hud-killer-power.haste {
+  border-color: rgba(56, 189, 248, 0.72);
+  border-bottom-color: #22d3ee;
+  box-shadow: 0 0 22px rgba(34, 211, 238, 0.32);
+}
+
 .item-card-ico,
 .kp-icon {
   width: 44px;
@@ -2456,6 +2469,22 @@ code {
 
 .hud-killer-power.overdrive .kp-charge-fill {
   background: linear-gradient(90deg, #dc2626, #f97316, #fde047);
+}
+
+.hud-killer-power.cooldown .kp-count {
+  color: #fbbf24;
+}
+
+.hud-killer-power.cooldown .kp-charge-fill {
+  background: linear-gradient(90deg, #64748b, #f59e0b);
+}
+
+.hud-killer-power.haste .kp-count {
+  color: #67e8f9;
+}
+
+.hud-killer-power.haste .kp-charge-fill {
+  background: linear-gradient(90deg, #0284c7, #22d3ee, #a5f3fc);
 }
 
 .kp-status {

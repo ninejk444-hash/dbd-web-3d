@@ -174,20 +174,26 @@ export class CameraFeelController {
     // The Pale Matron (Nurse): Post-Blink Fatigue dramatic head slump & dizzy gasping sway!
     if (k.killerId === 'nurse' && k.blinkFatigueTimer > 0) {
       const fatFrac = Math.min(1, k.blinkFatigueTimer / 0.45);
-      targetKickPitch -= 0.56 * fatFrac;
-      targetDip -= 0.24 * fatFrac;
-      targetRoll += Math.sin(animClock * 4.2) * 0.075 * fatFrac;
+      targetKickPitch -= 0.58 * fatFrac;
+      targetDip -= 0.26 * fatFrac;
+      targetRoll += Math.sin(animClock * 4.2) * 0.08 * fatFrac;
     }
 
-    // Dynamic FOV Warp for Nurse Blink Travel (+22 deg spectral rush) & Charge focus!
+    // Dynamic FOV Warp for Nurse Blink/Fatigue, Hillbilly Sprint, Wraith Uncloak Boost & Trapper Haste!
     const desiredFov =
       k.killerId === 'nurse' && k.blinkTraveling
         ? 92
-        : k.killerId === 'nurse' && k.blinkCharging
-          ? 70 + k.blinkCharge * 6
-          : k.chainsawSprinting
-            ? 78
-            : 70;
+        : k.killerId === 'nurse' && k.blinkFatigueTimer > 0
+          ? 65.5
+          : k.killerId === 'nurse' && k.blinkCharging
+            ? 70 + k.blinkCharge * 6
+            : k.chainsawSprinting
+              ? 80
+              : k.killerId === 'wraith' && k.uncloakBoostTimer > 0
+                ? 76
+                : k.killerId === 'trapper' && k.trapperHasteTimer > 0
+                  ? 72.5
+                  : 70;
     this.smoothKillerFov += (desiredFov - this.smoothKillerFov) * (1 - Math.exp(-14 * dt));
     if (Math.abs(camera.fov - this.smoothKillerFov) > 0.08) {
       camera.fov = this.smoothKillerFov;
@@ -265,6 +271,16 @@ export class CameraFeelController {
       // Slightly tuck primary weapon away during Kick / Pickup / Hook so focus is clear
       wy -= 0.12;
       wrx -= 0.22;
+    } else if (
+      k.powerCooldownTimer > 0 &&
+      k.powerCooldownKind !== 'none' &&
+      k.powerCooldownKind !== 'bell_cooldown'
+    ) {
+      // Visually dip primary weapon during post-power recovery so player physically feels M1 lockout!
+      const cdFrac = Math.min(1, k.powerCooldownTimer / Math.max(0.15, k.powerCooldownDuration));
+      const dip = Math.sin(cdFrac * Math.PI * 0.85);
+      wy -= 0.11 * dip;
+      wrx -= 0.24 * dip;
     }
 
     pw.position.set(wx, wy, wz);
@@ -290,7 +306,10 @@ export class CameraFeelController {
         );
         sp.rotation.set(0.08 + this.weaponSwayY * 0.6, 0.15 + this.weaponSwayX * 0.8, ringSwing);
       } else if (k.killerId === 'huntress') {
-        sp.visible = k.hatchets > 0 || this.hatchetThrowRecoil > 0.05;
+        const inThrowRecovery =
+          k.powerCooldownTimer > 0 &&
+          (k.powerCooldownKind === 'hatchet_throw' || k.powerCooldownKind === 'hatchet_cancel');
+        sp.visible = (k.hatchets > 0 && !inThrowRecovery) || this.hatchetThrowRecoil > 0.05;
         const w = k.hatchetWindup;
         const throwSnap = this.hatchetThrowRecoil;
         sp.position.set(
@@ -301,14 +320,25 @@ export class CameraFeelController {
         sp.rotation.set(0.2 - w * 1.15 - throwSnap * 1.35, 0.25 - w * 0.2, -0.25 - throwSnap * 0.3);
       } else if (k.killerId === 'hillbilly') {
         const rev = k.chainsawSprinting ? 1 : k.chainsawCharge;
+        const inSawCd =
+          k.powerCooldownTimer > 0 &&
+          (k.powerCooldownKind === 'chainsaw_sprint_end' ||
+            k.powerCooldownKind === 'chainsaw_hit' ||
+            k.powerCooldownKind === 'chainsaw_pallet' ||
+            k.powerCooldownKind === 'chainsaw_cancel');
+        const cdDrop = inSawCd ? -0.18 * Math.min(1, k.powerCooldownTimer / 0.45) : 0;
         const vib = rev > 0.05 ? Math.sin(animClock * 58) * 0.015 * rev : 0;
         const vibY = rev > 0.05 ? Math.cos(animClock * 51) * 0.014 * rev : 0;
         sp.position.set(
           -0.34 + rev * 0.24 + vib + this.weaponSwayX * 0.9,
-          -0.38 + rev * 0.14 + vibY + this.weaponSwayY * 0.9 + bobY * 0.4,
+          -0.38 + rev * 0.14 + cdDrop + vibY + this.weaponSwayY * 0.9 + bobY * 0.4,
           -0.56 - (k.chainsawSprinting ? 0.14 : 0),
         );
-        sp.rotation.set(0.06 - rev * 0.12, 0.15 - rev * 0.15, -0.08 + vib * 2.2 - this.smoothCamRoll * 0.6);
+        sp.rotation.set(
+          0.06 - rev * 0.12 + (inSawCd ? -0.28 : 0),
+          0.15 - rev * 0.15,
+          -0.08 + vib * 2.2 - this.smoothCamRoll * 0.6,
+        );
         const motorMesh = sp.getObjectByName('chainsaw_motor') as THREE.Mesh | undefined;
         if (motorMesh && motorMesh.material instanceof THREE.MeshStandardMaterial) {
           const od = k.overdriveTimer > 0;

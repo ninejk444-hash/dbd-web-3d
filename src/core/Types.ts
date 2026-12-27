@@ -173,6 +173,7 @@ export interface BearTrapEntity {
   trappedSurvivorId: string | null;
   disarmProgress: number;
   escapeProgress: number;
+  armedGraceTimer?: number;
   mesh: THREE.Group;
   leftJaw: THREE.Mesh;
   rightJaw: THREE.Mesh;

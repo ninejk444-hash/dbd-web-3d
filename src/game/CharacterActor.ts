@@ -13,6 +13,7 @@ import {
   disposeObject3D,
 } from '../engine/ProceduralModels';
 import { ITEM_BY_ID, type SurvivorItemId } from '../items/ItemsData';
+import { powerCooldownBlocksInteract, type PowerCooldownKind } from '../killers/KillerPowerConfig';
 import type { AnyPerkId } from '../perks/PerksData';
 
 export interface VaultMotion {
@@ -82,22 +83,33 @@ export class CharacterActor {
   // Phase 6: Killer Unique Power & Survivor Trap States
   public trapsCarried = 2;
   public trapPlaceProgress = 0;
+  public trapperHasteTimer = 0;
   public trappedInId: string | null = null;
   public isCloaked = false;
   public cloakChannelProgress = 0;
   public cloakChannelTarget: 'cloak' | 'uncloak' | null = null;
   public uncloakBoostTimer = 0;
+  public wraithStillTimer = 0;
+  public wraithRequireBellRelease = false;
   public hatchets = 5;
   public hatchetMax = 5;
   public hatchetWindup = 0;
   public hatchetWinding = false;
   public hatchetCooldown = 0;
+  public hatchetRequireRelease = false;
   public chainsawCharge = 0;
   public chainsawSprinting = false;
   public chainsawYaw = 0;
+  public chainsawSprintElapsed = 0;
   public overdriveCharge = 0;
   public overdriveTimer = 0;
+  public chainsawOverdriveGraceTimer = 0;
   public chainsawBumpTimer = 0;
+  public chainsawBumpDuration = 2.5;
+  // Unified DBD Post-Power / Cancel / Recovery Cooldown Lock
+  public powerCooldownTimer = 0;
+  public powerCooldownDuration = 0.5;
+  public powerCooldownKind: PowerCooldownKind = 'none';
   // The Pale Matron (Nurse): Blink & Chain Blink + Post-Blink Fatigue states
   public blinkCharges = 2;
   public blinkMaxCharges = 2;
@@ -105,6 +117,7 @@ export class CharacterActor {
   public blinkCharge = 0;
   public blinkCharging = false;
   public blinkChargeHoldTime = 0;
+  public nurseFullHoldTimer = 0;
   public blinkTraveling = false;
   public blinkTravelTimer = 0;
   public blinkTravelDuration = 0.22;
@@ -266,6 +279,12 @@ export class CharacterActor {
     this.actionLockTotalDuration = Math.max(0.1, duration);
   }
 
+  startPowerCooldown(kind: PowerCooldownKind, duration: number): void {
+    this.powerCooldownKind = kind;
+    this.powerCooldownTimer = Math.max(0, duration);
+    this.powerCooldownDuration = Math.max(0.1, duration);
+  }
+
   /**
    * Smooth physical acceleration & deceleration inertia (responsive DBD weight without sluggishness!).
    */
@@ -334,7 +353,7 @@ export class CharacterActor {
   }
 
   setCloakOpacity(opacity: number): void {
-    const clamped = Math.max(0.12, Math.min(1, opacity));
+    const clamped = Math.max(0.05, Math.min(1, opacity));
     if (Math.abs(clamped - this.lastCloakOpacity) < 0.015) return;
     this.lastCloakOpacity = clamped;
     const isTranslucent = clamped < 0.98;
@@ -367,7 +386,25 @@ export class CharacterActor {
       this.actionLockTimer > 0 ||
       this.vaultMotion !== null ||
       this.blinkTraveling ||
-      this.blinkFatigueTimer > 0
+      this.blinkFatigueTimer > 0 ||
+      this.chainsawBumpTimer > 0
+    );
+  }
+
+  /** True when Killer is actively channeling a power or in a recovery window that forbids context interactions. */
+  isPowerLockedForInteract(): boolean {
+    if (this.role !== 'killer') return false;
+    return (
+      this.trapPlaceProgress > 0.01 ||
+      this.cloakChannelTarget !== null ||
+      this.hatchetWinding ||
+      this.chainsawSprinting ||
+      this.chainsawCharge > 0.05 ||
+      this.blinkCharging ||
+      this.blinkTraveling ||
+      this.blinkChainTimer > 0 ||
+      this.blinkFatigueTimer > 0 ||
+      (this.powerCooldownTimer > 0 && powerCooldownBlocksInteract(this.powerCooldownKind))
     );
   }
 

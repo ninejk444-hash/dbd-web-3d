@@ -3,6 +3,12 @@ import { type BotDifficulty, GAME_CONFIG } from '../core/GameConfig';
 import type { BearTrapEntity, HatchSpotEntity } from '../core/Types';
 import type { CharacterActor } from '../game/CharacterActor';
 import type { TrackingPoint } from '../game/VisualEffects';
+import {
+  HUNTRESS_POWER_CONFIG,
+  powerCooldownBlocksAttack,
+  powerCooldownBlocksPower,
+  TRAPPER_POWER_CONFIG,
+} from '../killers/KillerPowerConfig';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import type { BuiltMap } from '../world/MapBuilder';
 import type { NavigationGrid } from './NavigationGrid';
@@ -860,16 +866,15 @@ export class KillerBotAI extends BaseBotBrain {
     }
 
     // 3. Break dropped Pallet immediately if standing right next to one blocking chase or route (with Vision LOS check!)
+    // Note: Cloaked Wraith CAN break Pallets directly in authentic DBD!
     for (const pal of ctx.map.pallets) {
       if (pal.state !== 'dropped') continue;
       const dPal = Math.hypot(killer.position.x - pal.position.x, killer.position.z - pal.position.z);
       if (
         dPal <= 2.15 &&
+        !killer.isPowerLockedForInteract() &&
         ctx.collision.hasVisionLineOfSight(killer.position.x, killer.position.z, pal.position.x, pal.position.z)
       ) {
-        if (killer.killerId === 'wraith' && killer.isCloaked) {
-          return { ...idleIntent, useItem: true };
-        }
         return { ...idleIntent, interact: true };
       }
     }
@@ -939,63 +944,63 @@ export class KillerBotAI extends BaseBotBrain {
       const toTX = (target.position.x - killer.position.x) / (dTarget || 1);
       const toTZ = (target.position.z - killer.position.z) / (dTarget || 1);
 
-      // === WRAITH CHASE LOGIC: Uncloak when closing in (<=7.5m), with hysteresis so uncloak finishes! ===
-      if (killer.killerId === 'wraith') {
-        const finishingUncloak = killer.cloakChannelTarget === 'uncloak' && dTarget <= 12.0;
-        if (killer.isCloaked && (dTarget <= 7.5 || finishingUncloak)) {
+      const activeCd = killer.powerCooldownTimer > 0 ? killer.powerCooldownKind : 'none';
+      const botCanPower = killer.attackCooldownTimer <= 0 && !powerCooldownBlocksPower(activeCd);
+      const botCanM1 = killer.attackCooldownTimer <= 0 && !powerCooldownBlocksAttack(activeCd);
+
+      // === WRAITH CHASE LOGIC: Uncloak earlier (<=9.0m) for authentic 3.0s Uncloak slowdown, with hysteresis! ===
+      if (killer.killerId === 'wraith' && botCanPower) {
+        const finishingUncloak = killer.cloakChannelTarget === 'uncloak' && dTarget <= 13.0;
+        if (killer.isCloaked && (dTarget <= 9.0 || finishingUncloak)) {
           const dir = this.steerToward(killer, target.position.x, target.position.z, ctx, dt, profile.replanInterval, true);
           return { ...idleIntent, moveX: dir.x, moveZ: dir.z, useItem: true };
         }
-        if (!killer.isCloaked && dTarget > 14.5 && killer.uncloakBoostTimer <= 0) {
+        if (!killer.isCloaked && dTarget > 15.0 && killer.uncloakBoostTimer <= 0) {
           const dir = this.steerToward(killer, target.position.x, target.position.z, ctx, dt, profile.replanInterval, true);
           return { ...idleIntent, moveX: dir.x, moveZ: dir.z, useItem: true };
         }
       }
 
-      // === HUNTRESS CHASE LOGIC: Wind up & Throw aimed Hatchet at 4.2m–18m with Vision LOS! ===
-      if (killer.killerId === 'huntress' && killer.hatchets > 0 && killer.hatchetCooldown <= 0) {
+      // === HUNTRESS CHASE LOGIC: Wind up >= 1.25s min threshold & Throw aimed Hatchet (respects 2.0s post-throw lock!) ===
+      if (killer.killerId === 'huntress' && killer.hatchets > 0 && killer.hatchetCooldown <= 0 && botCanPower) {
         if (killer.hatchetWinding) {
-          const releaseThreshold = ctx.difficulty === 'hard' ? 0.56 : 0.68;
-          // Lead aim slightly for moving targets
-          const leadT = Math.min(0.45, dTarget / 30);
+          const releaseThreshold = ctx.difficulty === 'hard' ? 0.56 : 0.72;
+          const leadT = Math.min(0.45, dTarget / 32);
           const aimX = target.position.x + Math.sin(target.facingYaw) * target.speed * leadT - killer.position.x;
           const aimZ = target.position.z + Math.cos(target.facingYaw) * target.speed * leadT - killer.position.z;
           const aimLen = Math.hypot(aimX, aimZ) || 1;
           if (!clearStrikeLine) {
-            // Only abort silently before throw threshold; if already charged, steer to regain LOS instead of hurling into a wall!
-            if (killer.hatchetWindup < 0.36) {
+            if (killer.hatchetWindup < 0.08) {
               return { ...idleIntent, moveX: toTX, moveZ: toTZ, useItem: false };
             }
             const dir = this.steerToward(killer, target.position.x, target.position.z, ctx, dt, 0.35, true);
             return { ...idleIntent, moveX: dir.x, moveZ: dir.z, useItem: true };
           }
-          if (dTarget < 2.4 && killer.hatchetWindup < 0.36) {
-            return { ...idleIntent, moveX: toTX, moveZ: toTZ, useItem: false };
-          }
-          if (killer.hatchetWindup >= releaseThreshold || (dTarget < 2.8 && killer.hatchetWindup >= 0.4)) {
-            // Release useItem to HURL HATCHET directly at target!
+          if (
+            killer.hatchetWindup >= releaseThreshold ||
+            (dTarget < 3.4 && killer.hatchetWindup >= HUNTRESS_POWER_CONFIG.MIN_WINDUP_FRAC + 0.03)
+          ) {
             return { ...idleIntent, moveX: aimX / aimLen, moveZ: aimZ / aimLen, useItem: false };
           }
           return { ...idleIntent, moveX: aimX / aimLen, moveZ: aimZ / aimLen, useItem: true };
         }
-        if (dTarget >= 4.2 && dTarget <= 18.5 && clearStrikeLine) {
+        if (dTarget >= 4.5 && dTarget <= 18.5 && clearStrikeLine) {
           return { ...idleIntent, moveX: toTX, moveZ: toTZ, useItem: true };
         }
       }
 
-      // === HILLBILLY CHASE LOGIC: Chainsaw Sprint straight across open lanes for Insta-Down! ===
+      // === HILLBILLY CHASE LOGIC: Chainsaw Sprint straight across open lanes (respects 2.5s rev & recovery!) ===
       if (killer.killerId === 'hillbilly') {
         if (killer.chainsawSprinting) {
-          // Keep sprinting while roughly aimed at Survivor with clear walkable lane
           const fwdX = Math.sin(killer.chainsawYaw);
           const fwdZ = Math.cos(killer.chainsawYaw);
           const dot = toTX * fwdX + toTZ * fwdZ;
           const clearAhead = ctx.collision.hasWalkableLineOfSight(
             killer.position.x,
             killer.position.z,
-            killer.position.x + fwdX * 3.0,
-            killer.position.z + fwdZ * 3.0,
-            0.46,
+            killer.position.x + fwdX * 3.4,
+            killer.position.z + fwdZ * 3.4,
+            0.48,
             false,
           );
           if (dot > 0.35 && clearAhead && dTarget < 22) {
@@ -1003,17 +1008,16 @@ export class KillerBotAI extends BaseBotBrain {
           }
           return { ...idleIntent, moveX: toTX, moveZ: toTZ, useItem: false };
         }
-        if (dTarget >= 4.8 && dTarget <= 18 && walkableDirect && killer.attackCooldownTimer <= 0) {
+        if (botCanPower && dTarget >= 5.2 && dTarget <= 18 && walkableDirect) {
           return { ...idleIntent, moveX: toTX, moveZ: toTZ, useItem: true };
         }
       }
 
-      // === THE PALE MATRON (NURSE) CHASE LOGIC: Charge-to-Distance Blink THROUGH walls + Chain Blink! ===
+      // === THE PALE MATRON (NURSE) CHASE LOGIC: Charge-to-Distance Blink THROUGH walls + 1.5s Chain Blink! ===
       if (killer.killerId === 'nurse' && killer.blinkFatigueTimer <= 0 && !killer.blinkTraveling) {
         const isChain = killer.blinkUsedCount > 0;
         const maxRange = isChain ? 12.0 : 20.0;
         const minRange = isChain ? 2.2 : 2.5;
-        // Lead aim along Survivor's velocity so Nurse intercepts mid-loop!
         const leadSec = Math.min(0.45, dTarget / 22);
         const aimDx = target.position.x + Math.sin(target.facingYaw) * target.speed * leadSec - killer.position.x;
         const aimDz = target.position.z + Math.cos(target.facingYaw) * target.speed * leadSec - killer.position.z;
@@ -1025,13 +1029,11 @@ export class KillerBotAI extends BaseBotBrain {
           const chargedDist = minRange + killer.blinkCharge * (maxRange - minRange);
           const desiredDist = Math.min(maxRange - 0.5, Math.max(minRange + 0.3, aimDist - 0.55));
           if (chargedDist >= desiredDist || killer.blinkCharge >= 0.96) {
-            // Release useItem to BLINK directly onto the Survivor (even through walls)!
             return { ...idleIntent, moveX: aimNx, moveZ: aimNz, useItem: false };
           }
           return { ...idleIntent, moveX: aimNx, moveZ: aimNz, useItem: true };
         }
 
-        // In Chain Blink window: immediately Lunge if close, otherwise Chain Blink #2 to finish intercept!
         if (killer.blinkChainTimer > 0) {
           if (dTarget <= profile.killerLungeRange + 0.25 && clearStrikeLine) {
             return { ...idleIntent, moveX: toTX, moveZ: toTZ, attack: true };
@@ -1039,14 +1041,13 @@ export class KillerBotAI extends BaseBotBrain {
           if (killer.blinkCharges > 0 && dTarget >= 2.8 && dTarget <= 11.5) {
             return { ...idleIntent, moveX: aimNx, moveZ: aimNz, useItem: true };
           }
-        } else if (killer.blinkCharges > 0 && dTarget >= 4.2 && dTarget <= 19.2 && killer.attackCooldownTimer <= 0) {
-          // Initiate Blink #1 — even if a wall or loop sits between Nurse and Survivor!
+        } else if (botCanPower && killer.blinkCharges > 0 && dTarget >= 4.2 && dTarget <= 19.2) {
           return { ...idleIntent, moveX: aimNx, moveZ: aimNz, useItem: true };
         }
       }
 
-      // Melee Lunge whenever target is in range with unobstructed vision line (and not Cloaked!)
-      if (!killer.isCloaked && dTarget <= profile.killerLungeRange && clearStrikeLine && killer.attackCooldownTimer <= 0) {
+      // Melee Lunge whenever target is in range with unobstructed vision line (and not Cloaked / in Power Cooldown!)
+      if (!killer.isCloaked && botCanM1 && dTarget <= profile.killerLungeRange && clearStrikeLine) {
         return { ...idleIntent, moveX: toTX, moveZ: toTZ, attack: true };
       }
 
@@ -1101,30 +1102,28 @@ export class KillerBotAI extends BaseBotBrain {
       }
     }
 
-    // 6. Kick nearby progressing Generator along patrol route (with Vision LOS check so never through wall!)
+    // 6. Kick nearby progressing Generator along patrol route (Cloaked Wraith CAN kick Gens in authentic DBD!)
     for (const gen of ctx.map.generators) {
       if (gen.state === 'incomplete' && gen.progress >= 0.08 && !gen.regressing) {
         const dGen = Math.hypot(killer.position.x - gen.position.x, killer.position.z - gen.position.z);
         if (
           dGen <= 2.25 &&
+          !killer.isPowerLockedForInteract() &&
           ctx.collision.hasVisionLineOfSight(killer.position.x, killer.position.z, gen.position.x, gen.position.z)
         ) {
-          if (killer.killerId === 'wraith' && killer.isCloaked) {
-            return { ...idleIntent, useItem: true };
-          }
           return { ...idleIntent, interact: true };
         }
       }
     }
 
-    // 6.5. PATROL POWER USAGE (Trapper sets/picks up Bear Traps, Wraith Cloaks for 6.0 m/s patrol!)
+    // 6.5. PATROL POWER USAGE (Trapper sets/resets/picks up Bear Traps, Wraith Cloaks for 6.0 m/s patrol!)
     if (killer.killerId === 'trapper') {
-      // Continue placing if already mid-set (works at 60/120/144+ FPS!)
-      if (killer.trapPlaceProgress > 0.001 && killer.trapsCarried > 0) {
+      // Continue placing/resetting if already mid-set (works at 60/120/144+ FPS!)
+      if (killer.trapPlaceProgress > 0.001) {
         return { ...idleIntent, useItem: true };
       }
-      // Set a Bear Trap near upright Pallet or Window loop along patrol route
-      if (killer.trapsCarried > 0 && this.trapCooldown <= 0) {
+      // Set a Bear Trap near upright Pallet or Window loop along patrol route (respects MIN_TRAP_SPACING!)
+      if (killer.trapsCarried > 0 && this.trapCooldown <= 0 && killer.powerCooldownTimer <= 0) {
         const nearLoop =
           ctx.map.pallets.some(
             (p) => p.state === 'up' && Math.hypot(p.position.x - killer.position.x, p.position.z - killer.position.z) < 2.2,
@@ -1133,7 +1132,10 @@ export class KillerBotAI extends BaseBotBrain {
             (w) => Math.hypot(w.position.x - killer.position.x, w.position.z - killer.position.z) < 2.1,
           );
         const alreadyTrappedNearby = ctx.bearTraps.some(
-          (t) => t.state === 'armed' && Math.hypot(t.position.x - killer.position.x, t.position.z - killer.position.z) < 5.5,
+          (t) =>
+            t.state !== 'carried' &&
+            Math.hypot(t.position.x - killer.position.x, t.position.z - killer.position.z) <
+              Math.max(5.5, TRAPPER_POWER_CONFIG.MIN_TRAP_SPACING + 1.0),
         );
         if (nearLoop && !alreadyTrappedNearby) {
           this.trapCooldown = 14;
@@ -1154,7 +1156,13 @@ export class KillerBotAI extends BaseBotBrain {
       }
     }
 
-    if (killer.killerId === 'wraith' && !killer.isCloaked && !killer.carryingSurvivorId) {
+    if (
+      killer.killerId === 'wraith' &&
+      !killer.isCloaked &&
+      !killer.carryingSurvivorId &&
+      killer.powerCooldownTimer <= 0 &&
+      !killer.wraithRequireBellRelease
+    ) {
       // Cloak up to patrol the map rapidly at 6.0 m/s!
       return { ...idleIntent, useItem: true };
     }

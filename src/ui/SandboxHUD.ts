@@ -1482,7 +1482,7 @@ export class SandboxHUD {
     const p = snap.killerPowerHud;
     const isCloaked = p.killerId === 'wraith' && p.countText === 'CLOAKED';
     this.killerPowerCardEl.classList.remove('hidden');
-    this.killerPowerCardEl.className = `hud-killer-power ${p.overdriveActive ? 'overdrive' : ''} ${isCloaked ? 'cloaked' : ''}`;
+    this.killerPowerCardEl.className = `hud-killer-power ${p.overdriveActive ? 'overdrive' : ''} ${isCloaked ? 'cloaked' : ''} ${p.cooldownActive ? 'cooldown' : ''} ${p.hasteActive ? 'haste' : ''}`;
     const html = `
       <div class="kp-icon">${getKillerIcon(p.killerId)}</div>
       <div class="kp-body">

@@ -12,6 +12,12 @@ import {
   computeValidatedBlinkLanding,
   NURSE_BLINK_CONFIG,
 } from '../src/game/NurseBlinkSystem';
+import {
+  HILLBILLY_POWER_CONFIG,
+  HUNTRESS_POWER_CONFIG,
+  TRAPPER_POWER_CONFIG,
+  WRAITH_POWER_CONFIG,
+} from '../src/killers/KillerPowerConfig';
 import { KILLER_BY_ID } from '../src/killers/KillersData';
 import { CollisionWorld } from '../src/world/CollisionWorld';
 import { evaluateFairLoopMetrics, evaluateThreeGenSpread } from '../src/world/DynamicMapSpawner';
@@ -841,4 +847,248 @@ test('The Pale Matron (Nurse): Charge-to-Distance, Wall Landing Validation, Chai
   sim.step(0.05);
   assert.equal(nurse.attackLungeTimer, 0, 'Nurse must NOT be able to attack during Fatigue');
   assert.ok(nurse.speed <= NURSE_BLINK_CONFIG.FATIGUE_MOVE_SPEED + 0.05, 'Nurse must stumble slowly during Fatigue');
+});
+
+test('Authentic DBD Power Limitations & Cooldowns for ALL 5 Killers', () => {
+  // === 1. THE TRAPPER: 2.0s set, +7.5% Haste (5s), 0.5s recover, spacing limit (>=2.2m) & Self-Trap drops carried Survivor! ===
+  {
+    const sim = makeSim({ killerId: 'trapper' });
+    const trapper = sim.killer;
+    trapper.position.set(0, 0, 18); // Open South yard clear of hooks/gens/other traps
+    trapper.yaw = 0;
+
+    // Hold useItem for 2.1s -> completes 2.0s Bear Trap set
+    sim.receiveInput('cli_killer', {
+      seq: 1, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    for (let i = 0; i < 42; i++) sim.step(0.05);
+    assert.equal(trapper.trapsCarried, 1, 'Trapper should have placed 1 trap');
+    assert.ok(trapper.trapperHasteTimer > 4.0, 'Trapper must receive +7.5% Haste for 5s after setting trap');
+    assert.equal(trapper.powerCooldownKind, 'trap_recover');
+    assert.ok(trapper.powerCooldownTimer > 0.2);
+
+    // Wait out 0.5s trap_recover cooldown, then try stacking a 2nd trap at the exact same spot -> MUST BE BLOCKED!
+    sim.receiveInput('cli_killer', {
+      seq: 2, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+    });
+    for (let i = 0; i < 12; i++) sim.step(0.05);
+
+    sim.receiveInput('cli_killer', {
+      seq: 3, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    for (let i = 0; i < 20; i++) sim.step(0.05);
+    assert.equal(trapper.trapsCarried, 1, 'Trapper must NOT stack a 2nd trap within 2.2m of existing trap');
+
+    // Expire trap grace timer, put a Survivor on Trapper's shoulder, and walk onto own armed trap -> Self-Trap Stun + Drop!
+    const traps = (sim as unknown as { bearTraps: Array<{ state: string; armedGraceTimer?: number; position: THREE.Vector3 }> }).bearTraps;
+    const armed = traps.find((t) => t.state === 'armed')!;
+    armed.armedGraceTimer = 0;
+    const surv = sim.survivors[0];
+    surv.health = 'dying';
+    surv.carriedByKiller = true;
+    trapper.carryingSurvivorId = surv.id;
+    trapper.position.set(armed.position.x, 0, armed.position.z + 0.5);
+    sim.receiveInput('cli_killer', {
+      seq: 4, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+    });
+    sim.step(0.05);
+    assert.ok(trapper.stunTimer >= TRAPPER_POWER_CONFIG.SELF_TRAP_STUN_SECONDS - 0.1, 'Trapper stepping on own trap must be stunned 2.0s');
+    assert.equal(trapper.carryingSurvivorId, null, 'Stepping on own trap must drop carried Survivor');
+    assert.equal(surv.health, 'injured', 'Dropped Survivor must break free injured');
+    assert.equal(armed.state, 'disarmed', 'Self-snapped trap must become disarmed');
+  }
+
+  // === 2. THE WRAITH: 1.5s Cloak (3.68 m/s) vs 3.0s Uncloak (1.6 m/s!), Cloaked Pallet Break OK, 6.9 m/s Boost + instant M1 ===
+  {
+    const sim = makeSim({ killerId: 'wraith' });
+    const wraith = sim.killer;
+    wraith.position.set(0, 0, 18);
+    wraith.yaw = 0;
+
+    // Cloak takes 1.5s at 3.68 m/s
+    sim.receiveInput('cli_killer', {
+      seq: 1, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    for (let i = 0; i < 32; i++) {
+      sim.step(0.05);
+      if (i === 10) {
+        assert.ok(Math.abs(wraith.speed - WRAITH_POWER_CONFIG.CLOAKING_MOVE_SPEED) < 0.15, 'Cloaking speed must be ~3.68 m/s');
+      }
+    }
+    assert.equal(wraith.isCloaked, true);
+    assert.equal(wraith.powerCooldownKind, 'bell_cooldown');
+
+    // Cloaked Wraith CAN break a dropped Pallet (authentic DBD!)
+    const pal = (sim as unknown as { map: { pallets: Array<{ state: string; position: THREE.Vector3 }> } }).map.pallets[0];
+    pal.state = 'dropped';
+    wraith.position.set(pal.position.x + 1.0, 0, pal.position.z);
+    const brokePal = (sim as unknown as { tryKillerContextAction: (k: unknown) => boolean }).tryKillerContextAction(wraith);
+    assert.equal(brokePal, true, 'Cloaked Wraith must be allowed to break dropped Pallets');
+    wraith.actionLockTimer = 0;
+    wraith.actionLockKind = 'none';
+
+    // Release button & let 0.85s bell_cooldown expire
+    sim.receiveInput('cli_killer', {
+      seq: 2, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+    });
+    for (let i = 0; i < 20; i++) sim.step(0.05);
+
+    // Uncloak takes 3.0s and heavily slows Wraith to 1.6 m/s!
+    wraith.position.set(0, 0, 18);
+    sim.receiveInput('cli_killer', {
+      seq: 3, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    for (let i = 0; i < 62; i++) {
+      sim.step(0.05);
+      if (i === 20) {
+        assert.ok(
+          Math.abs(wraith.speed - WRAITH_POWER_CONFIG.UNCLOAKING_MOVE_SPEED) < 0.12,
+          `Uncloaking must heavily slow Wraith to 1.6 m/s, got ${wraith.speed}`,
+        );
+      }
+    }
+    assert.equal(wraith.isCloaked, false);
+    assert.ok(wraith.uncloakBoostTimer > 0.7, 'Uncloaking must grant 1.0s Surprise Lunge speed boost');
+
+    // Wraith MUST be able to M1 immediately during Uncloak Boost despite bell_cooldown!
+    sim.receiveInput('cli_killer', {
+      seq: 4, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: true,
+    });
+    sim.step(0.05);
+    assert.ok(wraith.attackLungeTimer > 0, 'Wraith must be able to M1 lunge immediately after Uncloak');
+  }
+
+  // === 3. THE HUNTRESS: 1.25s Min Windup, M1 Cancel (1.0s Lock) & 2.0s Post-Throw Lock blocking M1 + next Hatchet! ===
+  {
+    const sim = makeSim({ killerId: 'huntress' });
+    const huntress = sim.killer;
+    huntress.position.set(0, 0, 18);
+    huntress.yaw = 0;
+
+    // A. Wind up for only 0.6s (< 1.25s min) and press Left-Click (M1) -> CANCELS into 1.0s hatchet_cancel (NO M1!)
+    sim.receiveInput('cli_killer', {
+      seq: 1, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    for (let i = 0; i < 12; i++) sim.step(0.05);
+    assert.equal(huntress.hatchetWinding, true);
+    sim.receiveInput('cli_killer', {
+      seq: 2, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: true,
+    });
+    sim.step(0.05);
+    assert.equal(huntress.hatchets, 5, 'Cancelling windup must not consume Hatchet');
+    assert.equal(huntress.powerCooldownKind, 'hatchet_cancel');
+    assert.equal(huntress.attackLungeTimer, 0, 'Cancelling windup must NOT allow instant M1');
+
+    // Wait out 1.0s cancel cooldown & release M2
+    sim.receiveInput('cli_killer', {
+      seq: 3, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+    });
+    for (let i = 0; i < 24; i++) sim.step(0.05);
+
+    // B. Wind up >= 1.35s (>= 1.25s min) and release -> THROWS Hatchet & triggers 2.0s hatchet_throw lockout!
+    sim.receiveInput('cli_killer', {
+      seq: 4, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    for (let i = 0; i < 28; i++) sim.step(0.05);
+    sim.receiveInput('cli_killer', {
+      seq: 5, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: false,
+    });
+    sim.step(0.05);
+    assert.equal(huntress.hatchets, 4, 'Hatchet must be thrown after >= 1.25s windup');
+    assert.equal(huntress.powerCooldownKind, 'hatchet_throw');
+    assert.ok(huntress.powerCooldownTimer >= HUNTRESS_POWER_CONFIG.POST_THROW_COOLDOWN - 0.1);
+
+    // Try instant M1 during 2.0s post-throw recovery -> MUST BE BLOCKED!
+    sim.receiveInput('cli_killer', {
+      seq: 6, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: true,
+    });
+    sim.step(0.05);
+    assert.equal(huntress.attackLungeTimer, 0, 'Huntress must NOT instant-M1 during 2.0s post-throw cooldown');
+    assert.ok(huntress.speed <= HUNTRESS_POWER_CONFIG.WINDUP_MOVE_SPEED + 0.1, 'Huntress must be slowed during 2.0s recovery');
+  }
+
+  // === 4. THE HILLBILLY: Partial Rev Put-Away M1 Lock (feathering OK), 2.5s Rev, 0.75s Curve -> Cruise, 2.5s Sprint-End Cooldown! ===
+  {
+    const sim = makeSim({ killerId: 'hillbilly' });
+    const billy = sim.killer;
+    billy.position.set(0, 0, 18);
+    billy.yaw = 0;
+
+    // A. Rev to ~40% (1.0s) then release -> triggers 0.85s chainsaw_cancel locking M1!
+    sim.receiveInput('cli_killer', {
+      seq: 1, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    for (let i = 0; i < 20; i++) sim.step(0.05);
+    sim.receiveInput('cli_killer', {
+      seq: 2, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: true,
+    });
+    sim.step(0.05);
+    assert.equal(billy.powerCooldownKind, 'chainsaw_cancel');
+    assert.equal(billy.attackLungeTimer, 0, 'Hillbilly must NOT instant-M1 immediately after canceling rev');
+
+    // Feathering: pressing M2 during chainsaw_cancel seamlessly resumes revving into Chainsaw Sprint!
+    sim.receiveInput('cli_killer', {
+      seq: 3, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: true, attack: false,
+    });
+    for (let i = 0; i < 55; i++) {
+      sim.step(0.05);
+      if (billy.chainsawSprinting) break;
+    }
+    assert.equal(billy.chainsawSprinting, true, 'Hillbilly must enter Chainsaw Sprint after full rev');
+
+    // Release M2 voluntarily mid-sprint -> triggers 2.5s chainsaw_sprint_end blocking M1 & re-rev!
+    sim.receiveInput('cli_killer', {
+      seq: 4, yaw: 0, pitch: 0, moveForward: 1, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: true,
+    });
+    sim.step(0.05);
+    assert.equal(billy.chainsawSprinting, false);
+    assert.equal(billy.powerCooldownKind, 'chainsaw_sprint_end');
+    assert.ok(billy.powerCooldownTimer >= HILLBILLY_POWER_CONFIG.SPRINT_END_COOLDOWN - 0.15);
+    assert.equal(billy.attackLungeTimer, 0, 'Hillbilly must NOT M1 during 2.5s sprint recovery');
+  }
+
+  // === 5. THE NURSE: Post-Blink Special Attack (NO Sloppy Butcher, Fatigue replaces weapon wipe, no interaction skip!) ===
+  {
+    const sim = makeSim({ killerId: 'nurse', killerPerks: ['sloppy_butcher', 'jolt'] });
+    const nurse = sim.killer;
+    const surv = sim.survivors[0];
+    nurse.position.set(0, 0, 18);
+    nurse.yaw = 0;
+    nurse.blinkUsedCount = 1;
+    nurse.blinkChainTimer = NURSE_BLINK_CONFIG.CHAIN_WINDOW_SECONDS;
+    surv.position.set(0, 0, 16.8); // Right in front of Nurse (-Z)
+
+    // Context actions MUST be blocked during Chain Blink window (prevents Fatigue skip!)
+    assert.equal(nurse.isPowerLockedForInteract(), true, 'Nurse must not vault/kick/pickup to skip Fatigue during Chain Window');
+
+    // Lunge & hit Survivor during Post-Blink Chain Window -> Special Attack (no Sloppy Butcher) + direct 3.0s Fatigue (no wipe)!
+    sim.receiveInput('cli_killer', {
+      seq: 1, yaw: 0, pitch: 0, moveForward: 0, moveRight: 0,
+      sprint: false, crouch: false, interact: false, secondary: false, useItem: false, attack: true,
+    });
+    for (let i = 0; i < 6; i++) sim.step(0.05);
+
+    assert.equal(surv.health, 'injured', 'Blink attack must injure Survivor');
+    assert.equal(surv.mangledTimer, 0, 'Nurse Blink Attack is a Special Attack and must NOT apply Sloppy Butcher Mangled');
+    assert.equal(nurse.attackCooldownTimer, 0, 'Post-Blink Fatigue must replace standard weapon wipe (no double penalty)');
+    assert.ok(nurse.blinkFatigueTimer >= 2.5, `Expected ~3.0s Fatigue after 1-Blink Hit, got ${nurse.blinkFatigueTimer}`);
+  }
 });

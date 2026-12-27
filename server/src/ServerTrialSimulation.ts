@@ -13,6 +13,16 @@ import {
 import { SkillCheckSystem } from '../../src/game/SkillCheckSystem';
 import type { TrackingPoint } from '../../src/game/VisualEffects';
 import { ITEM_BY_ID, pickRandomChestItem, type SurvivorItemId } from '../../src/items/ItemsData';
+import {
+  getPowerCooldownLabelTh,
+  getPowerCooldownMoveSpeed,
+  HILLBILLY_POWER_CONFIG,
+  HUNTRESS_POWER_CONFIG,
+  powerCooldownBlocksAttack,
+  powerCooldownBlocksPower,
+  TRAPPER_POWER_CONFIG,
+  WRAITH_POWER_CONFIG,
+} from '../../src/killers/KillerPowerConfig';
 import { KILLER_BY_ID } from '../../src/killers/KillersData';
 import type {
   MatchStartPayload,
@@ -120,6 +130,7 @@ export class ServerTrialSimulation {
   private cloakSmokeTimer = 0;
   private chainsawAudioTimer = 0;
   private nurseChargeAudioTimer = 0;
+  private trapBlockToastTimer = 0;
 
   // Per-client event queues (enables anti-wallhack scoping & reliable one-shot audio/VFX)
   private clientQueues = new Map<string, NetGameEvent[]>();
@@ -816,8 +827,28 @@ export class ServerTrialSimulation {
     if (actor.stunTimer > 0) actor.stunTimer = Math.max(0, actor.stunTimer - dt);
     if (actor.palletDropAnimTimer > 0) actor.palletDropAnimTimer = Math.max(0, actor.palletDropAnimTimer - dt);
     if (actor.uncloakBoostTimer > 0) actor.uncloakBoostTimer = Math.max(0, actor.uncloakBoostTimer - dt);
+    if (actor.trapperHasteTimer > 0) actor.trapperHasteTimer = Math.max(0, actor.trapperHasteTimer - dt);
     if (actor.hatchetCooldown > 0) actor.hatchetCooldown = Math.max(0, actor.hatchetCooldown - dt);
     if (actor.chainsawBumpTimer > 0) actor.chainsawBumpTimer = Math.max(0, actor.chainsawBumpTimer - dt);
+    if (actor.powerCooldownTimer > 0) {
+      actor.powerCooldownTimer = Math.max(0, actor.powerCooldownTimer - dt);
+      if (actor.powerCooldownTimer <= 0) {
+        actor.powerCooldownKind = 'none';
+      }
+    }
+    if (actor.chainsawOverdriveGraceTimer > 0) {
+      actor.chainsawOverdriveGraceTimer = Math.max(0, actor.chainsawOverdriveGraceTimer - dt);
+    }
+    if (actor.role === 'killer' && this.trapBlockToastTimer > 0) {
+      this.trapBlockToastTimer = Math.max(0, this.trapBlockToastTimer - dt);
+    }
+    if (actor.role === 'killer') {
+      for (const trap of this.bearTraps) {
+        if (trap.armedGraceTimer && trap.armedGraceTimer > 0) {
+          trap.armedGraceTimer = Math.max(0, trap.armedGraceTimer - dt);
+        }
+      }
+    }
 
     // Authoritative Server: The Pale Matron (Nurse) Blink travel, Chain Blink window, Fatigue & Charge regen!
     if (actor.role === 'killer' && actor.killerId === 'nurse') {
@@ -843,7 +874,9 @@ export class ServerTrialSimulation {
           actor.blinkTraveling = false;
           actor.blinkUsedCount += 1;
           actor.blinkChainTimer =
-            actor.blinkUsedCount >= 2 ? 1.25 : NURSE_BLINK_CONFIG.CHAIN_WINDOW_SECONDS;
+            actor.blinkUsedCount >= 2
+              ? NURSE_BLINK_CONFIG.POST_SECOND_BLINK_WINDOW
+              : NURSE_BLINK_CONFIG.CHAIN_WINDOW_SECONDS;
           this.emitToAll({
             type: 'cloak_smoke',
             x: actor.position.x,
@@ -882,8 +915,13 @@ export class ServerTrialSimulation {
         actor.overdriveCharge = 0;
         this.emitToastTo(actor, '⛓️ สถานะ Overdrive สิ้นสุดลงแล้ว', 1.8);
       }
-    } else if (actor.overdriveCharge > 0 && !actor.chainsawSprinting) {
-      actor.overdriveCharge = Math.max(0, actor.overdriveCharge - dt * 0.03);
+    } else if (
+      actor.overdriveCharge > 0 &&
+      actor.chainsawOverdriveGraceTimer <= 0 &&
+      !actor.chainsawSprinting &&
+      actor.chainsawCharge <= 0.02
+    ) {
+      actor.overdriveCharge = Math.max(0, actor.overdriveCharge - dt * HILLBILLY_POWER_CONFIG.OVERDRIVE_DECAY_RATE);
     }
 
     actor.flashlightActive = false;
@@ -925,22 +963,26 @@ export class ServerTrialSimulation {
 
       if (this.tryResolveKillerMeleeHit(actor)) {
         actor.attackLungeTimer = 0;
-        actor.attackCooldownTimer = GAME_CONFIG.ATTACK_HIT_COOLDOWN;
         if (actor.killerId === 'nurse' && actor.blinkUsedCount > 0) {
+          actor.attackCooldownTimer = 0;
           const fatDur = computeNurseFatigueDuration(actor.blinkUsedCount, true);
           actor.blinkFatigueDuration = fatDur;
           actor.blinkFatigueTimer = fatDur;
           actor.blinkChainTimer = 0;
           this.emitToAll({ type: 'sfx', kind: 'nurse_fatigue', x: actor.position.x, y: 1.5, z: actor.position.z });
+        } else {
+          actor.attackCooldownTimer = GAME_CONFIG.ATTACK_HIT_COOLDOWN;
         }
       } else if (actor.attackLungeTimer <= 0) {
-        actor.attackCooldownTimer = GAME_CONFIG.ATTACK_MISS_COOLDOWN;
         if (actor.killerId === 'nurse' && actor.blinkUsedCount > 0) {
+          actor.attackCooldownTimer = 0;
           const fatDur = computeNurseFatigueDuration(actor.blinkUsedCount, true);
           actor.blinkFatigueDuration = fatDur;
           actor.blinkFatigueTimer = fatDur;
           actor.blinkChainTimer = 0;
           this.emitToAll({ type: 'sfx', kind: 'nurse_fatigue', x: actor.position.x, y: 1.5, z: actor.position.z });
+        } else {
+          actor.attackCooldownTimer = GAME_CONFIG.ATTACK_MISS_COOLDOWN;
         }
       }
     }
@@ -1893,6 +1935,24 @@ export class ServerTrialSimulation {
               this.killer.actionLockTimer = 0;
               this.killer.actionLockKind = 'none';
               this.killer.actionLockTargetId = null;
+            } else if (
+              this.killer.killerId === 'wraith' &&
+              (this.killer.isCloaked || this.killer.cloakChannelTarget !== null)
+            ) {
+              this.killer.isCloaked = false;
+              this.killer.cloakChannelTarget = null;
+              this.killer.cloakChannelProgress = 0;
+              this.killer.stunTimer = Math.max(this.killer.stunTimer, WRAITH_POWER_CONFIG.LIGHTBURN_STUN_SECONDS);
+              this.emitToAll({
+                type: 'cloak_smoke',
+                x: this.killer.position.x,
+                y: 0.9,
+                z: this.killer.position.z,
+                uncloaking: true,
+                count: 18,
+              });
+              this.awardBP(surv, 'boldness', 650, 'Lightburn เผาผีล่องหน!');
+              this.emitToastAll(`🔦🔥 LIGHTBURN! ${surv.name} ส่องไฟฉายกระชาก The Phantom ออกจากสถานะล่องหน!`, 3.0);
             } else {
               this.awardBP(surv, 'boldness', 400, 'ส่องไฟฉายตาบอด (Killer Blind)');
               this.emitToastAll(`🔦 KILLER BLINDED! ${surv.name} ส่องไฟฉายทำให้ Killer ตาบอดชั่วคราว!`, 2.6);
@@ -2099,22 +2159,39 @@ export class ServerTrialSimulation {
     if (killer.stunTimer > 0) {
       killer.chainsawSprinting = false;
       killer.chainsawCharge = 0;
+      killer.chainsawSprintElapsed = 0;
       killer.hatchetWinding = false;
       killer.hatchetWindup = 0;
       killer.trapPlaceProgress = 0;
+      killer.cloakChannelProgress = 0;
+      killer.cloakChannelTarget = null;
       killer.blinkCharging = false;
       killer.blinkCharge = 0;
+      killer.nurseFullHoldTimer = 0;
       killer.blinkTraveling = false;
       killer.blinkChainTimer = 0;
       killer.blinkUsedCount = 0;
+      killer.speed = 0;
       killer.setAnimState('stun');
       killer.activeAction = { label: 'มึนงง (Stunned)', progress: 1 - killer.stunTimer / GAME_CONFIG.PALLET_STUN_DURATION };
       return;
     }
 
     if (killer.chainsawBumpTimer > 0) {
+      const bumpMoving = Math.hypot(intent.moveX, intent.moveZ) > 0.05;
+      const bumpSpd = bumpMoving ? HILLBILLY_POWER_CONFIG.BUMP_MOVE_SPEED : 0;
+      killer.speed = bumpSpd;
+      if (bumpSpd > 0) {
+        killer.position.x += intent.moveX * bumpSpd * dt;
+        killer.position.z += intent.moveZ * bumpSpd * dt;
+        this.collision.resolveMovement(killer.position, GAME_CONFIG.KILLER_RADIUS, GAME_CONFIG.KILLER_HEIGHT);
+      }
+      if (isHuman) killer.facingYaw = killer.yaw + Math.PI;
       killer.setAnimState('stun');
-      killer.activeAction = { label: '💥 เลื่อยยนต์ชนสิ่งกีดขวาง! (Chainsaw Bump)', progress: 1 - killer.chainsawBumpTimer / 2.0 };
+      killer.activeAction = {
+        label: `💥 เลื่อยยนต์ชนสิ่งกีดขวาง! (Chainsaw Bump • ${killer.chainsawBumpTimer.toFixed(1)}s)`,
+        progress: 1 - killer.chainsawBumpTimer / Math.max(0.5, killer.chainsawBumpDuration),
+      };
       return;
     }
 
@@ -2154,44 +2231,137 @@ export class ServerTrialSimulation {
     let powerSpeedOverride: number | null = null;
     let powerBlocksAttack = false;
 
+    const activePowerCd = killer.powerCooldownTimer > 0 ? killer.powerCooldownKind : 'none';
+    if (activePowerCd !== 'none') {
+      if (powerCooldownBlocksAttack(activePowerCd)) {
+        powerBlocksAttack = true;
+      }
+      const cdMoveSpeed = getPowerCooldownMoveSpeed(activePowerCd);
+      if (cdMoveSpeed !== null) {
+        powerSpeedOverride = cdMoveSpeed;
+      }
+      if (activePowerCd !== 'bell_cooldown') {
+        killer.activeAction = {
+          label: getPowerCooldownLabelTh(activePowerCd, killer.powerCooldownTimer),
+          progress: Math.max(0, Math.min(1, 1 - killer.powerCooldownTimer / Math.max(0.1, killer.powerCooldownDuration))),
+        };
+      }
+    }
+
+    const canUsePowerNow =
+      killer.attackCooldownTimer <= 0 &&
+      killer.attackLungeTimer <= 0 &&
+      !powerCooldownBlocksPower(activePowerCd);
+
+    if (!intent.useItem) {
+      killer.wraithRequireBellRelease = false;
+      killer.hatchetRequireRelease = false;
+    }
+
     if (!killer.carryingSurvivorId) {
       // 1. THE TRAPPER
       if (killer.killerId === 'trapper') {
-        if (intent.useItem && killer.trapsCarried > 0 && killer.attackLungeTimer <= 0) {
-          killer.trapPlaceProgress = Math.min(1, killer.trapPlaceProgress + dt / 1.6);
-          killer.speed = 0;
-          killer.stance = 'idle';
-          killer.setAnimState('power_charge');
-          if (isHuman) killer.facingYaw = killer.yaw + Math.PI;
-          killer.activeAction = {
-            label: `🪤 กำลังวางกับดักหมี (Bear Trap) — เหลือ ${killer.trapsCarried}`,
-            progress: killer.trapPlaceProgress,
-          };
-          if (killer.trapPlaceProgress >= 1) {
-            killer.trapPlaceProgress = 0;
-            const carriedTrap = this.bearTraps.find((t) => t.state === 'carried');
-            if (carriedTrap) {
-              const fwdX = Math.sin(killer.facingYaw);
-              const fwdZ = Math.cos(killer.facingYaw);
-              const snapped = this.nav.snapToWalkable(killer.position.x + fwdX * 0.9, killer.position.z + fwdZ * 0.9, true);
-              carriedTrap.position.set(snapped.x, 0, snapped.z);
-              carriedTrap.state = 'armed';
-              carriedTrap.disarmProgress = 0;
-              carriedTrap.escapeProgress = 0;
-              killer.trapsCarried = Math.max(0, killer.trapsCarried - 1);
-              this.emitToAll({ type: 'sfx', kind: 'bear_trap_set', x: snapped.x, y: 0.25, z: snapped.z });
-              this.awardBP(killer, 'deviousness', 100, 'วางกับดักเหล็ก (Jaw Snare)');
-              this.emitToastTo(killer, `🪤 วางกับดักหมีพร้อมใช้งานแล้ว! (เหลือในมือ ${killer.trapsCarried}/2)`, 2.0);
+        const nearbyDisarmed = this.bearTraps.find(
+          (t) =>
+            t.state === 'disarmed' &&
+            Math.hypot(t.position.x - killer.position.x, t.position.z - killer.position.z) <= 1.95,
+        );
+
+        if (intent.useItem && canUsePowerNow && (nearbyDisarmed || killer.trapsCarried > 0)) {
+          let placementAllowed = true;
+          let targetPos: THREE.Vector3 | null = null;
+
+          if (nearbyDisarmed) {
+            targetPos = nearbyDisarmed.position;
+          } else {
+            const aimYaw = isHuman ? killer.yaw + Math.PI : killer.facingYaw;
+            const snapped = this.nav.snapToWalkable(
+              killer.position.x + Math.sin(aimYaw) * 0.9,
+              killer.position.z + Math.cos(aimYaw) * 0.9,
+              true,
+            );
+            const tooCloseTrap = this.bearTraps.some(
+              (t) =>
+                t.state !== 'carried' &&
+                Math.hypot(t.position.x - snapped.x, t.position.z - snapped.z) < TRAPPER_POWER_CONFIG.MIN_TRAP_SPACING,
+            );
+            const tooCloseObj =
+              this.map.hooks.some(
+                (h) => Math.hypot(h.position.x - snapped.x, h.position.z - snapped.z) < TRAPPER_POWER_CONFIG.MIN_OBJECT_SPACING,
+              ) ||
+              this.map.generators.some(
+                (g) => Math.hypot(g.position.x - snapped.x, g.position.z - snapped.z) < TRAPPER_POWER_CONFIG.MIN_OBJECT_SPACING,
+              );
+
+            if (tooCloseTrap || tooCloseObj) {
+              placementAllowed = false;
+              killer.trapPlaceProgress = Math.max(0, killer.trapPlaceProgress - dt * 3.0);
+              if (this.trapBlockToastTimer <= 0) {
+                this.trapBlockToastTimer = 1.6;
+                this.emitToastTo(
+                  killer,
+                  tooCloseTrap
+                    ? `⚠️ ห้ามวางกับดักซ้อนใกล้กันเกิน ${TRAPPER_POWER_CONFIG.MIN_TRAP_SPACING}m!`
+                    : '⚠️ วางกับดักทับตำแหน่งตะขอหรือเครื่องปั่นไฟไม่ได้!',
+                  1.8,
+                );
+              }
+            } else {
+              targetPos = snapped;
             }
           }
-          return;
+
+          if (placementAllowed && targetPos) {
+            killer.trapPlaceProgress = Math.min(1, killer.trapPlaceProgress + dt / TRAPPER_POWER_CONFIG.SET_DURATION);
+            killer.speed = 0;
+            killer.stance = 'idle';
+            killer.setAnimState('power_charge');
+            if (isHuman) killer.facingYaw = killer.yaw + Math.PI;
+            killer.activeAction = {
+              label: nearbyDisarmed
+                ? '🪤 กำลังตั้งกับดักบนพื้นใหม่ (Resetting Trap • 2.0s)...'
+                : `🪤 กำลังวางกับดักเหล็ก (2.0s) — เหลือ ${killer.trapsCarried}/${TRAPPER_POWER_CONFIG.MAX_CARRIED}`,
+              progress: killer.trapPlaceProgress,
+            };
+            if (killer.trapPlaceProgress >= 1) {
+              killer.trapPlaceProgress = 0;
+              const trapToArm = nearbyDisarmed ?? this.bearTraps.find((t) => t.state === 'carried');
+              if (trapToArm) {
+                if (!nearbyDisarmed) {
+                  trapToArm.position.set(targetPos.x, 0, targetPos.z);
+                  killer.trapsCarried = Math.max(0, killer.trapsCarried - 1);
+                }
+                trapToArm.state = 'armed';
+                trapToArm.disarmProgress = 0;
+                trapToArm.escapeProgress = 0;
+                trapToArm.armedGraceTimer = TRAPPER_POWER_CONFIG.SELF_TRAP_GRACE_SECONDS;
+                killer.trapperHasteTimer = TRAPPER_POWER_CONFIG.POST_SET_HASTE_DURATION;
+                killer.startPowerCooldown('trap_recover', TRAPPER_POWER_CONFIG.POST_SET_COOLDOWN);
+                killer.bloodlustTier = 0;
+                killer.chaseDuration = 0;
+                this.emitToAll({ type: 'sfx', kind: 'bear_trap_set', x: trapToArm.position.x, y: 0.25, z: trapToArm.position.z });
+                this.awardBP(killer, 'deviousness', 100, nearbyDisarmed ? 'ตั้งกับดักเหล็กใหม่' : 'วางกับดักเหล็ก (Jaw Snare)');
+                this.emitToastTo(
+                  killer,
+                  `🪤 กับดักพร้อมใช้งาน! รับ Haste +7.5% (${TRAPPER_POWER_CONFIG.POST_SET_HASTE_DURATION} วิ) • เหลือในมือ ${killer.trapsCarried}/2`,
+                  2.2,
+                );
+              }
+            }
+            return;
+          }
+        } else {
+          killer.trapPlaceProgress = Math.max(0, killer.trapPlaceProgress - dt * 2.5);
         }
-        killer.trapPlaceProgress = Math.max(0, killer.trapPlaceProgress - dt * 2.5);
+
+        if (killer.trapperHasteTimer > 0 && powerSpeedOverride === null) {
+          powerSpeedOverride = TRAPPER_POWER_CONFIG.POST_SET_HASTE_SPEED;
+        }
       }
 
       // 2. THE WRAITH
       if (killer.killerId === 'wraith') {
-        if (intent.useItem && killer.attackLungeTimer <= 0) {
+        if (intent.useItem && canUsePowerNow && !killer.wraithRequireBellRelease) {
           const want = killer.isCloaked ? 'uncloak' : 'cloak';
           if (killer.cloakChannelTarget !== want) {
             killer.cloakChannelTarget = want;
@@ -2213,9 +2383,10 @@ export class ServerTrialSimulation {
               count: 8,
             });
           }
-          const duration = want === 'cloak' ? 1.2 : 2.1;
+          const duration = want === 'cloak' ? WRAITH_POWER_CONFIG.CLOAK_DURATION : WRAITH_POWER_CONFIG.UNCLOAK_DURATION;
           killer.cloakChannelProgress = Math.min(1, killer.cloakChannelProgress + dt / duration);
-          powerSpeedOverride = 2.25;
+          powerSpeedOverride =
+            want === 'cloak' ? WRAITH_POWER_CONFIG.CLOAKING_MOVE_SPEED : WRAITH_POWER_CONFIG.UNCLOAKING_MOVE_SPEED;
           powerBlocksAttack = true;
           this.cloakSmokeTimer -= dt;
           if (this.cloakSmokeTimer <= 0) {
@@ -2230,67 +2401,119 @@ export class ServerTrialSimulation {
             });
           }
           killer.activeAction = {
-            label: want === 'cloak' ? '🔔 กำลังสั่นระฆังเข้าสู่สถานะล่องหน (Cloaking)...' : '🔔 กำลังสั่นระฆังปรากฏตัว (Uncloaking)...',
+            label:
+              want === 'cloak'
+                ? '🔔 กำลังสั่นระฆังล่องหน (Cloaking 1.5s • 3.68 m/s)...'
+                : '🔔 กำลังสั่นระฆังปรากฏตัว (Uncloaking 3.0s • เดินช้า 1.6 m/s)...',
             progress: killer.cloakChannelProgress,
           };
           if (killer.cloakChannelProgress >= 1) {
             killer.isCloaked = want === 'cloak';
             killer.cloakChannelProgress = 0;
             killer.cloakChannelTarget = null;
+            killer.wraithStillTimer = 0;
+            killer.wraithRequireBellRelease = true;
+            killer.startPowerCooldown('bell_cooldown', WRAITH_POWER_CONFIG.BELL_TRANSITION_COOLDOWN);
             if (!killer.isCloaked) {
-              killer.uncloakBoostTimer = 1.25;
+              killer.uncloakBoostTimer = WRAITH_POWER_CONFIG.UNCLOAK_BOOST_DURATION;
               this.awardBP(killer, 'deviousness', 150, 'Hollow Bell ปรากฏตัว');
-              this.emitToastTo(killer, '🔔 ปรากฏตัวแล้ว! รับสปีดพุ่งโจมตีชั่วคราว (6.4 m/s)!', 2.0);
+              this.emitToastTo(killer, '🔔 ปรากฏตัวแล้ว! รับสปีดพุ่งโจมตี Surprise Lunge (6.9 m/s • 1.0 วิ)!', 2.0);
             } else {
+              killer.bloodlustTier = 0;
+              killer.chaseDuration = 0;
               this.awardBP(killer, 'deviousness', 100, 'Hollow Bell ล่องหน');
-              this.emitToastTo(killer, '👻 ล่องหนแล้ว (Cloaked) — ความเร็ว 6.0 m/s, ไร้ Terror Radius และ Red Stain!', 2.2);
+              this.emitToastTo(killer, '👻 ล่องหนแล้ว (6.0 m/s, ไร้ Terror Radius) • ห้ามฟัน/อุ้ม แต่พังไม้และข้ามหน้าต่างได้!', 2.4);
             }
           }
-        } else {
+        } else if (killer.cloakChannelTarget !== null) {
+          if (killer.cloakChannelProgress >= 0.12) {
+            killer.startPowerCooldown('bell_cancel', WRAITH_POWER_CONFIG.BELL_CANCEL_COOLDOWN);
+          }
           killer.cloakChannelProgress = 0;
           killer.cloakChannelTarget = null;
         }
 
         if (killer.isCloaked) {
           powerBlocksAttack = true;
-          if (powerSpeedOverride === null) powerSpeedOverride = 6.0;
+          if (powerSpeedOverride === null) powerSpeedOverride = WRAITH_POWER_CONFIG.CLOAKED_MOVE_SPEED;
+          if (killer.speed < 0.2 && killer.cloakChannelTarget === null) {
+            killer.wraithStillTimer = Math.min(2, killer.wraithStillTimer + dt);
+          } else {
+            killer.wraithStillTimer = 0;
+          }
           this.cloakSmokeTimer -= dt;
           if (this.cloakSmokeTimer <= 0) {
             this.cloakSmokeTimer = 0.34;
             this.emitToSurvivors({ type: 'cloak_smoke', x: killer.position.x, y: 0.2, z: killer.position.z, uncloaking: false, count: 2 });
           }
-        } else if (killer.uncloakBoostTimer > 0 && powerSpeedOverride === null) {
-          powerSpeedOverride = 6.4;
+        } else {
+          killer.wraithStillTimer = 0;
+          if (killer.uncloakBoostTimer > 0 && powerSpeedOverride === null) {
+            powerSpeedOverride = WRAITH_POWER_CONFIG.UNCLOAK_BOOST_SPEED;
+          }
         }
       }
 
       // 3. THE HUNTRESS
       if (killer.killerId === 'huntress') {
-        if (intent.useItem && killer.hatchets > 0 && killer.hatchetCooldown <= 0 && killer.attackLungeTimer <= 0) {
+        if (killer.hatchetWinding && intent.attack) {
+          killer.hatchetWinding = false;
+          killer.hatchetWindup = 0;
+          killer.hatchetWindupChimed = false;
+          killer.hatchetRequireRelease = true;
+          killer.hatchetCooldown = HUNTRESS_POWER_CONFIG.CANCEL_PUTAWAY_COOLDOWN;
+          killer.startPowerCooldown('hatchet_cancel', HUNTRESS_POWER_CONFIG.CANCEL_PUTAWAY_COOLDOWN);
+          powerBlocksAttack = true;
+          powerSpeedOverride = HUNTRESS_POWER_CONFIG.WINDUP_MOVE_SPEED;
+          this.emitToastTo(killer, '🪓 ยกเลิกง้างขวาน (เก็บขวาน 1.0 วิ — ฟันไม่ได้ชั่วคราว)', 1.6);
+        } else if (
+          intent.useItem &&
+          killer.hatchets > 0 &&
+          killer.hatchetCooldown <= 0 &&
+          canUsePowerNow &&
+          !killer.hatchetRequireRelease
+        ) {
           killer.hatchetWinding = true;
-          killer.hatchetWindup = Math.min(1, killer.hatchetWindup + dt / 1.35);
-          powerSpeedOverride = 3.08;
+          killer.hatchetWindup = Math.min(1, killer.hatchetWindup + dt / HUNTRESS_POWER_CONFIG.FULL_WINDUP_SECONDS);
+          powerSpeedOverride = HUNTRESS_POWER_CONFIG.WINDUP_MOVE_SPEED;
           powerBlocksAttack = true;
           if (killer.hatchetWindup >= 0.98 && !killer.hatchetWindupChimed) {
             killer.hatchetWindupChimed = true;
             this.emitToClient(killer.ownerClientId, { type: 'sfx', kind: 'hatchet_ready' });
           }
+          const readyToThrow = killer.hatchetWindup >= HUNTRESS_POWER_CONFIG.MIN_WINDUP_FRAC;
+          const remainMin = Math.max(
+            0,
+            (HUNTRESS_POWER_CONFIG.MIN_WINDUP_FRAC - killer.hatchetWindup) * HUNTRESS_POWER_CONFIG.FULL_WINDUP_SECONDS,
+          );
           killer.activeAction = {
             label:
-              killer.hatchetWindup >= 0.96
-                ? `🪓 ขวานชาร์จเต็มแรง! ปล่อยเพื่อขว้าง (เหลือ ${killer.hatchets}/${killer.hatchetMax})`
-                : `🪓 กำลังง้างขวานขว้าง (เหลือ ${killer.hatchets}/${killer.hatchetMax})...`,
+              killer.hatchetWindup >= 0.98
+                ? `🪓 ขวานชาร์จเต็มแรง 40 m/s! ปล่อยเพื่อขว้าง • คลิกซ้าย: ยกเลิก (${killer.hatchets}/${killer.hatchetMax})`
+                : readyToThrow
+                  ? `🪓 พร้อมปาขวาน! ปล่อยเพื่อขว้าง • คลิกซ้าย: ยกเลิก (${killer.hatchets}/${killer.hatchetMax})`
+                  : `🪓 กำลังง้างขวาน (พร้อมปาใน ${remainMin.toFixed(1)}s • ${killer.hatchets}/${killer.hatchetMax})...`,
             progress: killer.hatchetWindup,
           };
         } else if (killer.hatchetWinding) {
-          if (killer.hatchetWindup >= 0.38 && killer.hatchets > 0) {
+          if (killer.hatchetWindup >= HUNTRESS_POWER_CONFIG.MIN_WINDUP_FRAC && killer.hatchets > 0) {
             this.spawnHuntressHatchet(killer, killer.hatchetWindup, isHuman, intent);
             killer.hatchets = Math.max(0, killer.hatchets - 1);
-            killer.hatchetCooldown = 0.85;
+            killer.hatchetCooldown = HUNTRESS_POWER_CONFIG.POST_THROW_COOLDOWN;
+            killer.startPowerCooldown('hatchet_throw', HUNTRESS_POWER_CONFIG.POST_THROW_COOLDOWN);
+            killer.bloodlustTier = 0;
+            killer.chaseDuration = 0;
+            powerBlocksAttack = true;
+            powerSpeedOverride = HUNTRESS_POWER_CONFIG.WINDUP_MOVE_SPEED;
             this.emitToAll({ type: 'sfx', kind: 'hatchet_throw', x: killer.position.x, y: 1.6, z: killer.position.z });
             if (killer.hatchets === 0) {
-              this.emitToastTo(killer, '🪓 ขวานหมดแล้ว! เดินไปที่ตู้ Locker (ออร่าสีฟ้า) แล้วกด [E] เพื่อเติมขวาน', 2.8);
+              this.emitToastTo(killer, '🪓 ขวานหมดแล้ว! เดินไปที่ตู้ Locker (ออร่าสีฟ้า) แล้วกด [E] เพื่อเติมขวาน (3.0 วิ)', 2.8);
             }
+          } else if (killer.hatchetWindup >= 0.08) {
+            killer.hatchetCooldown = HUNTRESS_POWER_CONFIG.CANCEL_PUTAWAY_COOLDOWN;
+            killer.startPowerCooldown('hatchet_cancel', HUNTRESS_POWER_CONFIG.CANCEL_PUTAWAY_COOLDOWN);
+            powerBlocksAttack = true;
+            powerSpeedOverride = HUNTRESS_POWER_CONFIG.WINDUP_MOVE_SPEED;
           }
           killer.hatchetWinding = false;
           killer.hatchetWindup = 0;
@@ -2300,14 +2523,24 @@ export class ServerTrialSimulation {
 
       // 4. THE HILLBILLY
       if (killer.killerId === 'hillbilly') {
+        const isOverdrive = killer.overdriveTimer > 0;
+        const cdMult = isOverdrive ? HILLBILLY_POWER_CONFIG.OVERDRIVE_COOLDOWN_MULT : 1.0;
+
         if (killer.chainsawSprinting) {
+          killer.chainsawSprintElapsed += dt;
+          killer.chainsawOverdriveGraceTimer = HILLBILLY_POWER_CONFIG.OVERDRIVE_DECAY_GRACE;
+
           if (!intent.useItem) {
             killer.chainsawSprinting = false;
             killer.chainsawCharge = 0;
-            killer.attackCooldownTimer = 0.8;
+            killer.chainsawSprintElapsed = 0;
+            killer.startPowerCooldown('chainsaw_sprint_end', HILLBILLY_POWER_CONFIG.SPRINT_END_COOLDOWN * cdMult);
+            powerBlocksAttack = true;
+            powerSpeedOverride = HILLBILLY_POWER_CONFIG.RECOVERY_MOVE_SPEED;
           } else {
-            const isOverdrive = killer.overdriveTimer > 0;
-            const sprintSpeed = isOverdrive ? 11.0 : 9.2;
+            const sprintSpeed = isOverdrive
+              ? HILLBILLY_POWER_CONFIG.SPRINT_SPEED_OVERDRIVE
+              : HILLBILLY_POWER_CONFIG.SPRINT_SPEED_NORMAL;
             const desiredYaw = isHuman
               ? killer.yaw + Math.PI
               : Math.hypot(intent.moveX, intent.moveZ) > 0.05
@@ -2317,7 +2550,11 @@ export class ServerTrialSimulation {
             let yawDiff = desiredYaw - killer.chainsawYaw;
             while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
             while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-            const maxTurn = 1.95 * dt;
+            const turnRate =
+              killer.chainsawSprintElapsed <= HILLBILLY_POWER_CONFIG.CURVE_WINDOW_SECONDS
+                ? HILLBILLY_POWER_CONFIG.CURVE_TURN_RATE
+                : HILLBILLY_POWER_CONFIG.CRUISE_TURN_RATE;
+            const maxTurn = turnRate * dt;
             killer.chainsawYaw += Math.max(-maxTurn, Math.min(maxTurn, yawDiff));
             killer.facingYaw = killer.chainsawYaw;
 
@@ -2345,18 +2582,19 @@ export class ServerTrialSimulation {
             }
 
             if (!isOverdrive) {
-              killer.overdriveCharge = Math.min(1, killer.overdriveCharge + dt * 0.14);
+              killer.overdriveCharge = Math.min(1, killer.overdriveCharge + dt * HILLBILLY_POWER_CONFIG.OVERDRIVE_SPRINT_GAIN);
               if (killer.overdriveCharge >= 1) {
-                killer.overdriveTimer = 20;
+                killer.overdriveTimer = HILLBILLY_POWER_CONFIG.OVERDRIVE_DURATION;
                 this.emitToAll({ type: 'sfx', kind: 'overdrive', x: killer.position.x, y: 1.4, z: killer.position.z });
-                this.emitToastTo(killer, '🔥 OVERDRIVE! เลื่อยยนต์ชาร์จเร็วขึ้น 20% และพุ่งเร็ว 11.0 m/s นาน 20 วินาที!', 3.2);
+                this.emitToastTo(killer, '🔥 OVERDRIVE! ชาร์จเร็วขึ้น 20%, คูลดาวน์ลด 10%, พุ่ง 12.2 m/s นาน 20 วิ!', 3.2);
               }
             }
 
+            const inCurve = killer.chainsawSprintElapsed <= HILLBILLY_POWER_CONFIG.CURVE_WINDOW_SECONDS;
             killer.activeAction = {
               label: isOverdrive
-                ? '🔥⛓️ OVERDRIVE CHAINSAW SPRINT (11.0 m/s)!'
-                : '⛓️ CHAINSAW SPRINT (9.2 m/s) — ฟันทีเดียวล้ม!',
+                ? `🔥⛓️ OVERDRIVE SPRINT (${sprintSpeed.toFixed(1)} m/s)${inCurve ? ' • CURVE!' : ''}`
+                : `⛓️ CHAINSAW SPRINT (${sprintSpeed.toFixed(1)} m/s)${inCurve ? ' • CURVE!' : ' • ล็อกมุมเลี้ยว'}`,
               progress: 1,
             };
 
@@ -2366,7 +2604,8 @@ export class ServerTrialSimulation {
               if (Math.hypot(surv.position.x - killer.position.x, surv.position.z - killer.position.z) <= 1.32) {
                 killer.chainsawSprinting = false;
                 killer.chainsawCharge = 0;
-                killer.attackCooldownTimer = 2.0;
+                killer.chainsawSprintElapsed = 0;
+                killer.startPowerCooldown('chainsaw_hit', HILLBILLY_POWER_CONFIG.HIT_COOLDOWN * cdMult);
                 killer.bloodlustTier = 0;
                 killer.chaseDuration = 0;
                 this.emitToAll({ type: 'sfx', kind: 'weapon_slash', x: surv.position.x, y: 1.2, z: surv.position.z, flag: true });
@@ -2400,7 +2639,10 @@ export class ServerTrialSimulation {
                 if (pal.colliderId) this.collision.setBoxEnabled(pal.colliderId, false);
                 killer.chainsawSprinting = false;
                 killer.chainsawCharge = 0;
-                killer.attackCooldownTimer = 0.85;
+                killer.chainsawSprintElapsed = 0;
+                killer.bloodlustTier = 0;
+                killer.chaseDuration = 0;
+                killer.startPowerCooldown('chainsaw_pallet', HILLBILLY_POWER_CONFIG.PALLET_SHRED_COOLDOWN * cdMult);
                 this.emitToAll({ type: 'wood_splinters', x: pal.position.x, y: 0.75, z: pal.position.z, count: 22 });
                 this.emitToAll({ type: 'sfx', kind: 'pallet_slam', x: pal.position.x, y: 0.8, z: pal.position.z, flag: true });
                 this.awardBP(killer, 'deviousness', 250, 'เลื่อยยนต์ตัด Pallet');
@@ -2412,19 +2654,28 @@ export class ServerTrialSimulation {
             // C. Wall Bump (framerate-independent threshold!)
             const stepDist = sprintSpeed * dt;
             if (Math.hypot(killer.position.x - targetX, killer.position.z - targetZ) > Math.max(0.015, stepDist * 0.42)) {
+              const bumpDur = HILLBILLY_POWER_CONFIG.BUMP_STUN_DURATION * cdMult;
               killer.chainsawSprinting = false;
               killer.chainsawCharge = 0;
-              killer.chainsawBumpTimer = 2.0;
+              killer.chainsawSprintElapsed = 0;
+              killer.chainsawBumpDuration = bumpDur;
+              killer.chainsawBumpTimer = bumpDur;
               this.emitToAll({ type: 'sfx', kind: 'chainsaw_bump', x: killer.position.x, y: 1.3, z: killer.position.z });
-              this.emitToastTo(killer, '💥 เลื่อยยนต์กระแทกสิ่งกีดขวาง! ติดสถานะชะงัก 2 วินาที', 2.0);
+              this.emitToastTo(killer, `💥 เลื่อยยนต์กระแทกสิ่งกีดขวาง! ติดสถานะชะงัก ${bumpDur.toFixed(1)} วินาที`, 2.2);
             }
             return;
           }
-        } else if (intent.useItem && killer.attackCooldownTimer <= 0 && killer.attackLungeTimer <= 0) {
-          const isOverdrive = killer.overdriveTimer > 0;
-          const revTime = isOverdrive ? 1.44 : 1.8;
+        } else if (intent.useItem && canUsePowerNow) {
+          if (killer.powerCooldownKind === 'chainsaw_cancel') {
+            killer.powerCooldownTimer = 0;
+            killer.powerCooldownKind = 'none';
+          }
+          const revTime = isOverdrive
+            ? HILLBILLY_POWER_CONFIG.REV_DURATION_OVERDRIVE
+            : HILLBILLY_POWER_CONFIG.REV_DURATION_NORMAL;
           killer.chainsawCharge = Math.min(1, killer.chainsawCharge + dt / revTime);
-          powerSpeedOverride = 3.45;
+          killer.chainsawOverdriveGraceTimer = HILLBILLY_POWER_CONFIG.OVERDRIVE_DECAY_GRACE;
+          powerSpeedOverride = HILLBILLY_POWER_CONFIG.REV_MOVE_SPEED;
           powerBlocksAttack = true;
           this.chainsawAudioTimer -= dt;
           if (this.chainsawAudioTimer <= 0) {
@@ -2440,19 +2691,24 @@ export class ServerTrialSimulation {
             });
           }
           if (!isOverdrive) {
-            killer.overdriveCharge = Math.min(1, killer.overdriveCharge + dt * 0.16);
+            killer.overdriveCharge = Math.min(1, killer.overdriveCharge + dt * HILLBILLY_POWER_CONFIG.OVERDRIVE_REV_GAIN);
             if (killer.overdriveCharge >= 1) {
-              killer.overdriveTimer = 20;
+              killer.overdriveTimer = HILLBILLY_POWER_CONFIG.OVERDRIVE_DURATION;
               this.emitToAll({ type: 'sfx', kind: 'overdrive', x: killer.position.x, y: 1.4, z: killer.position.z });
-              this.emitToastTo(killer, '🔥 OVERDRIVE ACTIVATED! เลื่อยยนต์ชาร์จเร็วขึ้น 20% และพุ่ง 11.0 m/s!', 3.0);
+              this.emitToastTo(killer, '🔥 OVERDRIVE ACTIVATED! ชาร์จเร็วขึ้น 20%, คูลดาวน์ลด 10%, พุ่ง 12.2 m/s!', 3.0);
             }
           }
           killer.activeAction = {
-            label: isOverdrive ? '🔥⛓️ กำลังเร่งเครื่อง Overdrive Chainsaw...' : '⛓️ กำลังเร่งเครื่องเลื่อยยนต์ (Chainsaw Rev)...',
+            label: isOverdrive
+              ? '🔥⛓️ กำลังเร่ง Overdrive Chainsaw (2.0s)...'
+              : '⛓️ กำลังเร่งเครื่องเลื่อยยนต์ (Chainsaw Rev • 2.5s)...',
             progress: killer.chainsawCharge,
           };
           if (killer.chainsawCharge >= 1) {
             killer.chainsawSprinting = true;
+            killer.chainsawSprintElapsed = 0;
+            killer.bloodlustTier = 0;
+            killer.chaseDuration = 0;
             killer.chainsawYaw = isHuman
               ? killer.yaw + Math.PI
               : Math.hypot(intent.moveX, intent.moveZ) > 0.05
@@ -2461,11 +2717,18 @@ export class ServerTrialSimulation {
             return;
           }
         } else {
-          killer.chainsawCharge = Math.max(0, killer.chainsawCharge - dt * 1.4);
+          if (
+            killer.chainsawCharge >= HILLBILLY_POWER_CONFIG.CANCEL_REV_THRESHOLD &&
+            killer.powerCooldownTimer <= 0
+          ) {
+            killer.startPowerCooldown('chainsaw_cancel', HILLBILLY_POWER_CONFIG.CANCEL_PUTAWAY_COOLDOWN);
+            powerBlocksAttack = true;
+          }
+          killer.chainsawCharge = Math.max(0, killer.chainsawCharge - dt * 1.15);
         }
       }
 
-      // === 5. THE PALE MATRON (NURSE): Authoritative Blink, Landing Validation, Chain Blink & Fatigue! ===
+      // === 5. THE PALE MATRON (NURSE): Authoritative Blink, Landing Validation, 1.5s Chain Blink & Mandatory Fatigue! ===
       if (killer.killerId === 'nurse') {
         if (killer.blinkTraveling) {
           killer.activeAction = {
@@ -2479,24 +2742,31 @@ export class ServerTrialSimulation {
           powerSpeedOverride = NURSE_BLINK_CONFIG.FATIGUE_MOVE_SPEED;
           powerBlocksAttack = true;
           killer.activeAction = {
-            label: `😮‍💨 อาการเหนื่อยหอบ (Fatigue • ${killer.blinkFatigueTimer.toFixed(1)}s)`,
+            label: `😮‍💨 อาการเหนื่อยหอบ (Fatigue • ${killer.blinkFatigueTimer.toFixed(1)}s — ฟัน/วาร์ปไม่ได้)`,
             progress: 1 - killer.blinkFatigueTimer / Math.max(0.5, killer.blinkFatigueDuration),
           };
         } else {
           const isChain = killer.blinkUsedCount > 0;
           const canCharge =
             killer.blinkCharges > 0 &&
-            killer.attackCooldownTimer <= 0 &&
-            killer.attackLungeTimer <= 0 &&
+            canUsePowerNow &&
             (!isChain || killer.blinkChainTimer > 0 || killer.blinkCharging);
 
-          if (intent.useItem && canCharge) {
+          const forceReleaseFromMaxHold =
+            killer.blinkCharging && killer.nurseFullHoldTimer >= NURSE_BLINK_CONFIG.MAX_FULL_CHARGE_HOLD_SEC;
+
+          if (intent.useItem && canCharge && !forceReleaseFromMaxHold) {
             const maxChargeSec = isChain
               ? NURSE_BLINK_CONFIG.CHAIN_CHARGE_MAX_SEC
               : NURSE_BLINK_CONFIG.FIRST_CHARGE_MAX_SEC;
             killer.blinkCharging = true;
             killer.blinkChargeHoldTime += dt;
             killer.blinkCharge = Math.min(1, killer.blinkCharge + dt / maxChargeSec);
+            if (killer.blinkCharge >= 0.999) {
+              killer.nurseFullHoldTimer += dt;
+            } else {
+              killer.nurseFullHoldTimer = 0;
+            }
             powerSpeedOverride = NURSE_BLINK_CONFIG.CHARGE_MOVE_SPEED;
             powerBlocksAttack = true;
 
@@ -2522,6 +2792,7 @@ export class ServerTrialSimulation {
             };
           } else if (killer.blinkCharging) {
             killer.blinkCharging = false;
+            killer.nurseFullHoldTimer = 0;
             const aimYaw = isHuman
               ? killer.yaw + Math.PI
               : Math.hypot(intent.moveX, intent.moveZ) > 0.05
@@ -2549,6 +2820,8 @@ export class ServerTrialSimulation {
               killer.blinkCharges = Math.max(0, killer.blinkCharges - 1);
               killer.blinkRechargeTimer = 0;
               killer.blinkChainTimer = 0;
+              killer.bloodlustTier = 0;
+              killer.chaseDuration = 0;
               killer.blinkStartPos.copy(killer.position);
               killer.blinkTargetPos.set(landing.x, 0, landing.z);
               killer.blinkTravelDuration = Math.max(
@@ -2584,7 +2857,10 @@ export class ServerTrialSimulation {
             }
           } else if (killer.blinkChainTimer > 0) {
             powerSpeedOverride = NURSE_BLINK_CONFIG.CHAIN_MOVE_SPEED;
-            const maxWin = killer.blinkUsedCount >= 2 ? 1.25 : NURSE_BLINK_CONFIG.CHAIN_WINDOW_SECONDS;
+            const maxWin =
+              killer.blinkUsedCount >= 2
+                ? NURSE_BLINK_CONFIG.POST_SECOND_BLINK_WINDOW
+                : NURSE_BLINK_CONFIG.CHAIN_WINDOW_SECONDS;
             killer.activeAction = {
               label:
                 killer.blinkCharges > 0
@@ -2597,8 +2873,8 @@ export class ServerTrialSimulation {
       }
     }
 
-    // Killer Bot window vault & context interact
-    if (!isHuman && intent.secondary && !killer.carryingSurvivorId) {
+    // Killer Bot window vault & context interact (blocked during power channel / recovery!)
+    if (!isHuman && intent.secondary && !killer.carryingSurvivorId && !killer.isPowerLockedForInteract()) {
       for (const win of this.map.windows) {
         if (Math.hypot(killer.position.x - win.position.x, killer.position.z - win.position.z) <= 1.85) {
           this.startVaultAcross(killer, win.position, win.rotationY, false, win.id);
@@ -2606,7 +2882,7 @@ export class ServerTrialSimulation {
         }
       }
     }
-    if (!isHuman && intent.interact) {
+    if (!isHuman && intent.interact && !killer.isPowerLockedForInteract()) {
       if (this.tryKillerContextAction(killer)) return;
     }
 
@@ -2617,11 +2893,13 @@ export class ServerTrialSimulation {
       } else if (isHuman) {
         killer.facingYaw = killer.yaw + Math.PI;
       }
+      let lungeDur: number = GAME_CONFIG.ATTACK_LUNGE_DURATION;
       if (killer.killerId === 'nurse' && killer.blinkChainTimer > 0) {
         killer.blinkSwungInChain = true;
         killer.blinkChainTimer = 0;
+        lungeDur = NURSE_BLINK_CONFIG.BLINK_LUNGE_DURATION;
       }
-      killer.attackLungeTimer = GAME_CONFIG.ATTACK_LUNGE_DURATION;
+      killer.attackLungeTimer = lungeDur;
       killer.setAnimState('attack');
       this.emitToAll({ type: 'sfx', kind: 'weapon_slash', x: killer.position.x, y: 1.4, z: killer.position.z, flag: false });
       return;
@@ -2653,6 +2931,42 @@ export class ServerTrialSimulation {
       killer.position.x += intent.moveX * speed * dt;
       killer.position.z += intent.moveZ * speed * dt;
       this.collision.resolveMovement(killer.position, GAME_CONFIG.KILLER_RADIUS, GAME_CONFIG.KILLER_HEIGHT);
+
+      // Authentic DBD Trapper Self-Trap Check!
+      if (killer.killerId === 'trapper') {
+        for (const trap of this.bearTraps) {
+          if (trap.state !== 'armed') continue;
+          const dSelf = Math.hypot(killer.position.x - trap.position.x, killer.position.z - trap.position.z);
+          if (dSelf > 1.25 && (trap.armedGraceTimer ?? 0) > 0) {
+            trap.armedGraceTimer = 0;
+          }
+          if ((trap.armedGraceTimer ?? 0) <= 0 && dSelf <= TRAPPER_POWER_CONFIG.SELF_TRIGGER_RADIUS) {
+            trap.state = 'disarmed';
+            trap.disarmProgress = 0;
+            trap.escapeProgress = 0;
+            killer.stunTimer = TRAPPER_POWER_CONFIG.SELF_TRAP_STUN_SECONDS;
+            killer.trapPlaceProgress = 0;
+            killer.attackLungeTimer = 0;
+            killer.speed = 0;
+            this.emitToAll({ type: 'sfx', kind: 'bear_trap_snap', x: trap.position.x, y: 0.35, z: trap.position.z });
+            if (killer.carryingSurvivorId) {
+              const dropped = this.survivors.find((s) => s.id === killer.carryingSurvivorId);
+              killer.carryingSurvivorId = null;
+              if (dropped) {
+                dropped.carriedByKiller = false;
+                dropped.health = 'injured';
+                dropped.position.set(killer.position.x, 0, killer.position.z);
+                this.collision.resolveMovement(dropped.position, GAME_CONFIG.SURVIVOR_RADIUS, GAME_CONFIG.SURVIVOR_HEIGHT);
+                dropped.hitSpeedBoostTimer = 1.6;
+                this.emitToastAll(`🪤💥 The Ironjaw เหยียบกับดักตัวเอง! ชะงัก 2.0 วิ และ ${dropped.name} หลุดจากบ่า!`, 3.2);
+              }
+            } else {
+              this.emitToastTo(killer, '🪤💥 เหยียบกับดักเหล็กของตัวเอง! ติดสถานะชะงัก 2.0 วินาที', 2.4);
+            }
+            return;
+          }
+        }
+      }
 
       if (killer.killerId !== 'nurse') {
         killer.footstepAccum += dt;
@@ -2689,19 +3003,7 @@ export class ServerTrialSimulation {
   }
 
   private tryKillerContextAction(killer: ServerActor): boolean {
-    if (killer.isBusy()) return false;
-
-    // Wraith cannot pick up, hook, grab, or interact while fully Cloaked (only window vaulting allowed)
-    if (killer.isCloaked) {
-      for (const win of this.map.windows) {
-        if (Math.hypot(killer.position.x - win.position.x, killer.position.z - win.position.z) <= 1.75) {
-          this.startVaultAcross(killer, win.position, win.rotationY, false, win.id);
-          return true;
-        }
-      }
-      this.emitToastTo(killer, '🔔 ต้องสั่นระฆังปรากฏตัว (Uncloak) ก่อนจึงจะอุ้ม/โต้ตอบได้', 1.8);
-      return false;
-    }
+    if (killer.isBusy() || killer.isPowerLockedForInteract()) return false;
 
     if (killer.carryingSurvivorId) {
       for (const hook of this.map.hooks) {
@@ -2745,6 +3047,10 @@ export class ServerTrialSimulation {
     for (const surv of this.survivors) {
       if (surv.health !== 'dying' || surv.carriedByKiller) continue;
       if (Math.hypot(killer.position.x - surv.position.x, killer.position.z - surv.position.z) <= 2.05) {
+        if (killer.isCloaked) {
+          this.emitToastTo(killer, '🔔 ต้องสั่นระฆังปรากฏตัว (Uncloak) ก่อนจึงจะอุ้มเหยื่อได้', 1.8);
+          return false;
+        }
         killer.actionLockKind = 'pickup';
         killer.actionLockTargetId = surv.id;
         killer.actionLockTimer = GAME_CONFIG.PICKUP_DURATION;
@@ -2790,6 +3096,10 @@ export class ServerTrialSimulation {
         if (!this.collision.hasVisionLineOfSight(killer.position.x, killer.position.z, lock.position.x, lock.position.z)) {
           continue;
         }
+        if (killer.isCloaked && lock.state === 'occupied') {
+          this.emitToastTo(killer, '🔔 ต้องปรากฏตัว (Uncloak) ก่อนจึงจะจับเหยื่อในตู้ได้', 1.8);
+          return false;
+        }
         killer.facingYaw = Math.atan2(lock.position.x - killer.position.x, lock.position.z - killer.position.z);
         lock.doorAnimTimer = 0.9;
         this.emitToAll({ type: 'sfx', kind: 'vault_scuff', x: lock.position.x, y: 1.0, z: lock.position.z, flag: true });
@@ -2813,21 +3123,21 @@ export class ServerTrialSimulation {
         } else if (killer.killerId === 'huntress' && killer.hatchets < killer.hatchetMax) {
           killer.actionLockKind = 'reload_hatchets';
           killer.actionLockTargetId = lock.id;
-          killer.actionLockTimer = 1.9;
-          killer.actionLockTotalDuration = 1.9;
+          killer.actionLockTimer = HUNTRESS_POWER_CONFIG.LOCKER_RELOAD_DURATION;
+          killer.actionLockTotalDuration = HUNTRESS_POWER_CONFIG.LOCKER_RELOAD_DURATION;
         }
         return true;
       }
     }
 
-    if (killer.killerId === 'trapper' && killer.trapsCarried < 2) {
+    if (killer.killerId === 'trapper' && killer.trapsCarried < TRAPPER_POWER_CONFIG.MAX_CARRIED) {
       for (const trap of this.bearTraps) {
         if (trap.state !== 'disarmed') continue;
         if (Math.hypot(killer.position.x - trap.position.x, killer.position.z - trap.position.z) <= 2.15) {
           killer.actionLockKind = 'pickup_trap';
           killer.actionLockTargetId = trap.id;
-          killer.actionLockTimer = 0.8;
-          killer.actionLockTotalDuration = 0.8;
+          killer.actionLockTimer = TRAPPER_POWER_CONFIG.PICKUP_DURATION;
+          killer.actionLockTotalDuration = TRAPPER_POWER_CONFIG.PICKUP_DURATION;
           killer.facingYaw = Math.atan2(trap.position.x - killer.position.x, trap.position.z - killer.position.z);
           return true;
         }
@@ -2838,7 +3148,13 @@ export class ServerTrialSimulation {
   }
 
   private spawnHuntressHatchet(killer: ServerActor, windup: number, isHuman: boolean, intent: BotIntent): void {
-    const speed = 22 + windup * 16;
+    const chargeNorm = Math.max(
+      0,
+      Math.min(1, (windup - HUNTRESS_POWER_CONFIG.MIN_WINDUP_FRAC) / (1 - HUNTRESS_POWER_CONFIG.MIN_WINDUP_FRAC)),
+    );
+    const speed =
+      HUNTRESS_POWER_CONFIG.MIN_THROW_SPEED +
+      chargeNorm * (HUNTRESS_POWER_CONFIG.MAX_THROW_SPEED - HUNTRESS_POWER_CONFIG.MIN_THROW_SPEED);
     const dir = new THREE.Vector3();
     if (isHuman) {
       // Derive exact FPS camera look direction from validated server yaw & pitch!
@@ -2887,12 +3203,15 @@ export class ServerTrialSimulation {
         return true;
       }
 
+      const isBlinkSpecialAttack = killer.killerId === 'nurse' && killer.blinkUsedCount > 0;
       this.emitToAll({ type: 'sfx', kind: 'scream', x: surv.position.x, y: 1.25, z: surv.position.z, flag: false });
       if (killer.killerId === 'wraith' && killer.uncloakBoostTimer > 0) {
         this.awardBP(killer, 'deviousness', 500, 'Surprise Attack หลังล่องหน!');
+      } else if (isBlinkSpecialAttack) {
+        this.awardBP(killer, 'deviousness', 350, 'Blink โจมตีพิเศษ (Blink Strike)');
       }
 
-      if (killer.hasPerk('sloppy_butcher')) {
+      if (!isBlinkSpecialAttack && killer.hasPerk('sloppy_butcher')) {
         const sbTier = killer.getPerkTier('sloppy_butcher');
         surv.mangledTimer = sbTier === 3 ? 65 : sbTier === 2 ? 55 : 45;
       }
@@ -2912,7 +3231,7 @@ export class ServerTrialSimulation {
 
         if (this.corruptRemaining > 0) this.unblockCorruptGenerators();
 
-        if (killer.hasPerk('jolt')) {
+        if (!isBlinkSpecialAttack && killer.hasPerk('jolt')) {
           const joltTier = killer.getPerkTier('jolt');
           const joltPct = joltTier === 3 ? 0.08 : joltTier === 2 ? 0.07 : 0.06;
           let exploded = 0;
@@ -3298,13 +3617,24 @@ export class ServerTrialSimulation {
       this.killer.bpChaseTimer = 0;
     }
 
-    if (anyInChase && !this.killer.carryingSurvivorId && this.killer.stunTimer <= 0) {
+    const killerUsingPower =
+      this.killer.isCloaked ||
+      this.killer.cloakChannelTarget !== null ||
+      this.killer.hatchetWinding ||
+      this.killer.chainsawCharge > 0.05 ||
+      this.killer.chainsawSprinting ||
+      this.killer.blinkCharging ||
+      this.killer.blinkTraveling ||
+      this.killer.blinkFatigueTimer > 0 ||
+      this.killer.trapPlaceProgress > 0.05;
+
+    if (anyInChase && !this.killer.carryingSurvivorId && this.killer.stunTimer <= 0 && !killerUsingPower) {
       this.killer.chaseDuration += dt;
       if (this.killer.chaseDuration >= GAME_CONFIG.BLOODLUST_TIER3_TIME) this.killer.bloodlustTier = 3;
       else if (this.killer.chaseDuration >= GAME_CONFIG.BLOODLUST_TIER2_TIME) this.killer.bloodlustTier = 2;
       else if (this.killer.chaseDuration >= GAME_CONFIG.BLOODLUST_TIER1_TIME) this.killer.bloodlustTier = 1;
       else this.killer.bloodlustTier = 0;
-    } else {
+    } else if (!killerUsingPower) {
       this.killer.chaseDuration = Math.max(0, this.killer.chaseDuration - dt * 2.5);
       if (this.killer.chaseDuration < GAME_CONFIG.BLOODLUST_TIER1_TIME) {
         this.killer.bloodlustTier = 0;
@@ -3584,7 +3914,9 @@ export class ServerTrialSimulation {
         if (s.health !== 'dying' || s.carriedByKiller) continue;
         if (Math.hypot(actor.position.x - s.position.x, actor.position.z - s.position.z) <= 2.1) {
           actor.promptTitle = `${s.name} (ล้มอยู่บนพื้น)`;
-          actor.promptSub = 'กด [E / Space] เพื่ออุ้มไปแขวน Hook';
+          actor.promptSub = actor.isCloaked
+            ? '🔔 กด [คลิกขวา/F] ปรากฏตัว (Uncloak) ก่อนเพื่ออุ้ม'
+            : 'กด [E / Space] เพื่ออุ้มไปแขวน Hook';
           return;
         }
       }
@@ -3621,12 +3953,15 @@ export class ServerTrialSimulation {
           return;
         }
       }
-      if (actor.killerId === 'trapper' && actor.trapsCarried < 2) {
+      if (actor.killerId === 'trapper') {
         for (const trap of this.bearTraps) {
           if (trap.state !== 'disarmed') continue;
           if (Math.hypot(actor.position.x - trap.position.x, actor.position.z - trap.position.z) <= 2.15) {
-            actor.promptTitle = '🪤 กับดักหมี (ยังไม่วาง)';
-            actor.promptSub = `กด [E / Space] เพื่อเก็บกับดักหมี (${actor.trapsCarried}/2 ชิ้นในมือ)`;
+            actor.promptTitle = '🪤 กับดักเหล็ก (ยังไม่กาง)';
+            actor.promptSub =
+              actor.trapsCarried < TRAPPER_POWER_CONFIG.MAX_CARRIED
+                ? `[คลิกขวา/F] กางตั้งใหม่ตรงนี้ (2.0 วิ) • [E] เก็บขึ้นมือ (${actor.trapsCarried}/2)`
+                : 'กด [คลิกขวา/F] ค้าง 2.0 วิ เพื่อกางตั้งใหม่ตรงนี้ (มือเต็ม 2/2)';
             return;
           }
         }

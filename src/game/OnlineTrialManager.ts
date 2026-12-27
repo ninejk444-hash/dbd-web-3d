@@ -20,6 +20,12 @@ import {
   disposeObject3D,
   type KillerViewModelBundle,
 } from '../engine/ProceduralModels';
+import {
+  getPowerCooldownLabelTh,
+  HUNTRESS_POWER_CONFIG,
+  TRAPPER_POWER_CONFIG,
+  WRAITH_POWER_CONFIG,
+} from '../killers/KillerPowerConfig';
 import { KILLER_BY_ID } from '../killers/KillersData';
 import type { MultiplayerClient } from '../net/MultiplayerClient';
 import type {
@@ -627,6 +633,7 @@ export class OnlineTrialManager {
 
     actor.trapsCarried = s.trapsCarried;
     actor.trapPlaceProgress = s.trapPlaceProgress;
+    actor.trapperHasteTimer = s.trapperHasteTimer ?? 0;
     actor.isCloaked = s.isCloaked;
     actor.cloakChannelProgress = s.cloakChannelProgress;
     actor.cloakChannelTarget = s.cloakChannelTarget;
@@ -643,6 +650,10 @@ export class OnlineTrialManager {
     actor.overdriveCharge = s.overdriveCharge;
     actor.overdriveTimer = s.overdriveTimer;
     actor.chainsawBumpTimer = s.chainsawBumpTimer;
+    actor.chainsawBumpDuration = s.chainsawBumpDuration ?? 2.5;
+    actor.powerCooldownTimer = s.powerCooldownTimer ?? 0;
+    actor.powerCooldownDuration = s.powerCooldownDuration ?? 0.5;
+    actor.powerCooldownKind = s.powerCooldownKind ?? 'none';
     actor.blinkCharges = s.blinkCharges ?? 2;
     actor.blinkMaxCharges = s.blinkMaxCharges ?? 2;
     actor.blinkCharge = s.blinkCharge ?? 0;
@@ -650,15 +661,17 @@ export class OnlineTrialManager {
     actor.blinkTraveling = Boolean(s.blinkTraveling);
     actor.blinkChainTimer = s.blinkChainTimer ?? 0;
     actor.blinkFatigueTimer = s.blinkFatigueTimer ?? 0;
+    actor.blinkFatigueDuration = s.blinkFatigueDuration ?? 2.5;
     actor.blinkUsedCount = s.blinkUsedCount ?? 0;
 
-    // Sync Wraith cloak opacity smoothly!
+    // Sync Wraith authentic DBD shimmer opacity (0.05 still -> 0.15 moving shimmer!)
     if (actor.role === 'killer' && actor.killerId === 'wraith') {
-      let opacity = actor.isCloaked ? 0.14 : 1.0;
+      const cloakedBaseOp = actor.speed < 0.2 && actor.cloakChannelTarget === null ? 0.05 : 0.15;
+      let opacity = actor.isCloaked ? cloakedBaseOp : 1.0;
       if (actor.cloakChannelTarget === 'cloak') {
-        opacity = 1.0 - actor.cloakChannelProgress * 0.86;
+        opacity = 1.0 - actor.cloakChannelProgress * (1.0 - 0.15);
       } else if (actor.cloakChannelTarget === 'uncloak') {
-        opacity = 0.14 + actor.cloakChannelProgress * 0.86;
+        opacity = cloakedBaseOp + actor.cloakChannelProgress * (1.0 - cloakedBaseOp);
       }
       actor.setCloakOpacity(opacity);
     }
@@ -920,6 +933,13 @@ export class OnlineTrialManager {
       if (actor.actionLockTimer > 0) actor.actionLockTimer = Math.max(0, actor.actionLockTimer - dt);
       if (actor.stunTimer > 0) actor.stunTimer = Math.max(0, actor.stunTimer - dt);
       if (actor.chainsawBumpTimer > 0) actor.chainsawBumpTimer = Math.max(0, actor.chainsawBumpTimer - dt);
+      if (actor.powerCooldownTimer > 0) {
+        actor.powerCooldownTimer = Math.max(0, actor.powerCooldownTimer - dt);
+        if (actor.powerCooldownTimer <= 0) actor.powerCooldownKind = 'none';
+      }
+      if (actor.trapperHasteTimer > 0) actor.trapperHasteTimer = Math.max(0, actor.trapperHasteTimer - dt);
+      if (actor.uncloakBoostTimer > 0) actor.uncloakBoostTimer = Math.max(0, actor.uncloakBoostTimer - dt);
+      if (actor.blinkFatigueTimer > 0) actor.blinkFatigueTimer = Math.max(0, actor.blinkFatigueTimer - dt);
       if (actor.hitSpeedBoostTimer > 0) actor.hitSpeedBoostTimer = Math.max(0, actor.hitSpeedBoostTimer - dt);
       if (actor.sacrificeTimer > 0) actor.sacrificeTimer = Math.min(4.2, actor.sacrificeTimer + dt);
     }
@@ -1545,72 +1565,133 @@ export class OnlineTrialManager {
     let statusText = '';
     let chargePct = 0;
     let overdriveActive = false;
+    let cooldownActive = false;
+    let hasteActive = false;
+    const hasCd = k.powerCooldownTimer > 0 && k.powerCooldownKind !== 'none';
 
     if (k.killerId === 'trapper') {
       const armedCount = Array.from(this.bearTraps.values()).filter(
         (t) => t.state === 'armed' || t.state === 'trapped',
       ).length;
-      countText = `${k.trapsCarried} / 2`;
-      statusText = `วางทำงานอยู่ ${armedCount} ชิ้น • [คลิกขวา/F] วางกับดัก`;
-      chargePct = k.trapPlaceProgress > 0 ? Math.round(k.trapPlaceProgress * 100) : Math.round((k.trapsCarried / 2) * 100);
-    } else if (k.killerId === 'wraith') {
-      countText = k.isCloaked ? 'CLOAKED' : k.uncloakBoostTimer > 0 ? 'BOOST!' : 'VISIBLE';
-      statusText = k.isCloaked
-        ? 'ล่องหน 6.0 m/s • Terror 0m • กด [คลิกขวา/F] เพื่อปรากฏตัว'
-        : k.uncloakBoostTimer > 0
-          ? 'พุ่งโจมตีหลัง Uncloak (6.4 m/s)!'
-          : 'กด [คลิกขวา/F] ค้างไว้เพื่อสั่นระฆังล่องหน';
+      hasteActive = k.trapperHasteTimer > 0;
+      cooldownActive = hasCd;
+      countText = hasteActive
+        ? `⚡ ${k.trapsCarried}/2`
+        : hasCd
+          ? `⏳ ${k.powerCooldownTimer.toFixed(1)}s`
+          : `${k.trapsCarried} / 2`;
+      statusText = hasCd
+        ? getPowerCooldownLabelTh(k.powerCooldownKind, k.powerCooldownTimer)
+        : hasteActive
+          ? `⚡ Haste +7.5% (${k.trapperHasteTimer.toFixed(1)}s) • วางทำงานอยู่ ${armedCount} ชิ้น`
+          : `วางทำงานอยู่ ${armedCount} ชิ้น • [คลิกขวา/F] วาง/ตั้งใหม่ (2.0s) • ระวังเหยียบเอง!`;
       chargePct =
-        k.cloakChannelTarget !== null ? Math.round(k.cloakChannelProgress * 100) : k.isCloaked ? 100 : 0;
+        k.trapPlaceProgress > 0
+          ? Math.round(k.trapPlaceProgress * 100)
+          : hasteActive
+            ? Math.round((k.trapperHasteTimer / TRAPPER_POWER_CONFIG.POST_SET_HASTE_DURATION) * 100)
+            : Math.round((k.trapsCarried / 2) * 100);
+    } else if (k.killerId === 'wraith') {
+      hasteActive = k.uncloakBoostTimer > 0;
+      cooldownActive = hasCd && k.powerCooldownKind === 'bell_cancel';
+      countText = k.isCloaked
+        ? 'CLOAKED'
+        : k.uncloakBoostTimer > 0
+          ? `⚡ ${k.uncloakBoostTimer.toFixed(1)}s`
+          : hasCd
+            ? `⏳ ${k.powerCooldownTimer.toFixed(1)}s`
+            : 'VISIBLE';
+      statusText = k.isCloaked
+        ? 'ล่องหน 6.0 m/s • Terror 0m • Uncloak ใช้ 3.0 วิ (เดินช้า 1.6 m/s)'
+        : k.uncloakBoostTimer > 0
+          ? '⚡ Surprise Lunge Boost 6.9 m/s — ฟันโจมตีได้ทันที!'
+          : hasCd
+            ? getPowerCooldownLabelTh(k.powerCooldownKind, k.powerCooldownTimer)
+            : 'กด [คลิกขวา/F] ค้าง 1.5 วิ เพื่อสั่นระฆังล่องหน';
+      chargePct =
+        k.cloakChannelTarget !== null
+          ? Math.round(k.cloakChannelProgress * 100)
+          : k.uncloakBoostTimer > 0
+            ? Math.round((k.uncloakBoostTimer / WRAITH_POWER_CONFIG.UNCLOAK_BOOST_DURATION) * 100)
+            : k.isCloaked
+              ? 100
+              : 0;
     } else if (k.killerId === 'huntress') {
-      countText = `${k.hatchets} / ${k.hatchetMax}`;
-      statusText =
-        k.hatchets === 0
-          ? 'ขวานหมด! ไปเติมที่ตู้ Locker (ออร่าฟ้า) [E]'
+      cooldownActive = hasCd;
+      countText = hasCd ? `⏳ ${k.powerCooldownTimer.toFixed(1)}s` : `${k.hatchets} / ${k.hatchetMax}`;
+      statusText = hasCd
+        ? getPowerCooldownLabelTh(k.powerCooldownKind, k.powerCooldownTimer)
+        : k.hatchets === 0
+          ? 'ขวานหมด! ไปเติมที่ตู้ Locker (3.0 วิ) [E]'
           : k.hatchetWinding
-            ? 'ง้างขวานแล้ว — ปล่อยปุ่มเพื่อขว้าง!'
-            : 'กด [คลิกขวา/F] ค้างแล้วปล่อยเพื่อขว้างขวาน';
-      chargePct = k.hatchetWinding ? Math.round(k.hatchetWindup * 100) : Math.round((k.hatchets / k.hatchetMax) * 100);
+            ? k.hatchetWindup >= HUNTRESS_POWER_CONFIG.MIN_WINDUP_FRAC
+              ? 'พร้อมขว้าง! ปล่อยเพื่อปา • คลิกซ้าย: ยกเลิก (คูลดาวน์ 1.0s)'
+              : 'กำลังง้างขวาน (ต้องชาร์จ ≥1.25s ก่อนปล่อย)...'
+            : 'กด [คลิกขวา/F] ค้าง ≥1.25s เพื่อปา • คูลดาวน์หลังปา 2.0s';
+      chargePct = hasCd
+        ? Math.round((1 - k.powerCooldownTimer / Math.max(0.1, k.powerCooldownDuration)) * 100)
+        : k.hatchetWinding
+          ? Math.round(k.hatchetWindup * 100)
+          : Math.round((k.hatchets / k.hatchetMax) * 100);
     } else if (k.killerId === 'nurse') {
       overdriveActive = k.blinkChainTimer > 0;
+      cooldownActive = k.blinkFatigueTimer > 0;
       countText =
         k.blinkFatigueTimer > 0
           ? `😮‍💨 ${k.blinkFatigueTimer.toFixed(1)}s`
           : k.blinkChainTimer > 0
-            ? `⚡ CHAIN`
+            ? `⚡ ${k.blinkChainTimer.toFixed(1)}s`
             : `${k.blinkCharges} / ${k.blinkMaxCharges}`;
       statusText =
         k.blinkFatigueTimer > 0
-          ? 'อาการเหนื่อยหอบ (Fatigue) — ฟื้นตัวชั่วคราว'
+          ? 'อาการเหนื่อยหอบ (Fatigue • 0.96 m/s) — ห้ามฟัน/วาร์ป/โต้ตอบ'
           : k.blinkCharging
-            ? 'กำลังชาร์จวาร์ปทะลุสิ่งกีดขวาง — ปล่อยปุ่มเพื่อวาร์ป!'
+            ? 'กำลังชาร์จวาร์ป (2.89 m/s) — ปล่อยปุ่มเพื่อวาร์ป!'
             : k.blinkChainTimer > 0
               ? k.blinkCharges > 0
-                ? '⚡ Chain Blink พร้อม! คลิกขวา: วาร์ปครั้งที่ 2 • คลิกซ้าย: ฟัน!'
-                : '🗡️ คลิกซ้ายฟันเหยื่อก่อนติด Fatigue!'
+                ? '⚡ Chain Blink (1.5s)! คลิกขวา: วาร์ปครั้งที่ 2 • คลิกซ้าย: ฟัน!'
+                : '🗡️ คลิกซ้ายฟันพิเศษก่อนติด Fatigue!'
               : k.blinkCharges > 0
                 ? 'เดินช้า (3.85 m/s) • กด [คลิกขวา/F] ค้างเพื่อชาร์จวาร์ป (Blink)'
-                : 'กำลังฟื้นฟูชาร์จ Blink...';
+                : 'กำลังฟื้นฟูชาร์จ Blink (3.0 วิ/ชาร์จ)...';
       chargePct = k.blinkCharging
         ? Math.round(k.blinkCharge * 100)
         : k.blinkFatigueTimer > 0
-          ? Math.round((1 - Math.min(1, k.blinkFatigueTimer / 2.5)) * 100)
+          ? Math.round((1 - Math.min(1, k.blinkFatigueTimer / Math.max(0.5, k.blinkFatigueDuration))) * 100)
           : Math.round((k.blinkCharges / k.blinkMaxCharges) * 100);
     } else {
       overdriveActive = k.overdriveTimer > 0;
-      countText = overdriveActive ? `🔥 ${Math.ceil(k.overdriveTimer)}s` : `${Math.round(k.overdriveCharge * 100)}% OD`;
-      statusText = k.chainsawSprinting
-        ? overdriveActive
-          ? '🔥 OVERDRIVE SPRINT (11.0 m/s) — ฟันทีเดียวล้ม!'
-          : 'CHAINSAW SPRINT (9.2 m/s) — ฟันทีเดียวล้ม!'
-        : overdriveActive
-          ? '🔥 Overdrive พร้อม! ชาร์จเร็วขึ้น 20% • [คลิกขวา/F] ค้าง'
-          : 'กด [คลิกขวา/F] ค้างเพื่อเร่งเลื่อยยนต์พุ่งสังหาร';
-      chargePct = k.chainsawSprinting
-        ? 100
-        : k.chainsawCharge > 0
-          ? Math.round(k.chainsawCharge * 100)
-          : Math.round(k.overdriveCharge * 100);
+      cooldownActive = hasCd || k.chainsawBumpTimer > 0;
+      countText =
+        k.chainsawBumpTimer > 0
+          ? `💥 ${k.chainsawBumpTimer.toFixed(1)}s`
+          : hasCd
+            ? `⏳ ${k.powerCooldownTimer.toFixed(1)}s`
+            : overdriveActive
+              ? `🔥 ${Math.ceil(k.overdriveTimer)}s`
+              : `${Math.round(k.overdriveCharge * 100)}% OD`;
+      statusText =
+        k.chainsawBumpTimer > 0
+          ? `💥 ชนสิ่งกีดขวาง (Tantrum • ${k.chainsawBumpTimer.toFixed(1)}s)`
+          : hasCd
+            ? getPowerCooldownLabelTh(k.powerCooldownKind, k.powerCooldownTimer)
+            : k.chainsawSprinting
+              ? overdriveActive
+                ? '🔥 OVERDRIVE SPRINT (12.2 m/s) — ฟันทีเดียวล้ม!'
+                : 'CHAINSAW SPRINT (10.1 m/s) — ฟันทีเดียวล้ม!'
+              : overdriveActive
+                ? '🔥 Overdrive พร้อม! เร่ง 2.0s / คูลดาวน์ -10% • [คลิกขวา/F]'
+                : 'กด [คลิกขวา/F] ค้าง 2.5s เพื่อพุ่งเลื่อยยนต์ (Curve 0.75s แรก)';
+      chargePct =
+        k.chainsawBumpTimer > 0
+          ? Math.round((1 - Math.min(1, k.chainsawBumpTimer / Math.max(0.5, k.chainsawBumpDuration))) * 100)
+          : hasCd
+            ? Math.round((1 - Math.min(1, k.powerCooldownTimer / Math.max(0.1, k.powerCooldownDuration))) * 100)
+            : k.chainsawSprinting
+              ? 100
+              : k.chainsawCharge > 0
+                ? Math.round(k.chainsawCharge * 100)
+                : Math.round(k.overdriveCharge * 100);
     }
 
     return {
@@ -1623,6 +1704,8 @@ export class OnlineTrialManager {
       statusText,
       chargePct,
       overdriveActive,
+      cooldownActive,
+      hasteActive,
       hintTh: def.controlHintTh,
     };
   }

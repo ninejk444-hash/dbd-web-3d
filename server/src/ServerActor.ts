@@ -4,6 +4,7 @@ import type { DBDAnimState } from '../../src/engine/CharacterAnimationController
 import type { VaultMotion } from '../../src/game/CharacterActor';
 import { SkillCheckSystem } from '../../src/game/SkillCheckSystem';
 import { ITEM_BY_ID, type SurvivorItemId } from '../../src/items/ItemsData';
+import { powerCooldownBlocksInteract, type PowerCooldownKind } from '../../src/killers/KillerPowerConfig';
 import type { NetActorState, NetInputPacket } from '../../src/net/NetProtocol';
 import type { AnyPerkId } from '../../src/perks/PerksData';
 import type { AnyScoreCategory, PerkTier } from '../../src/progression/ProgressionManager';
@@ -15,6 +16,7 @@ export interface ServerBearTrap {
   trappedSurvivorId: string | null;
   disarmProgress: number;
   escapeProgress: number;
+  armedGraceTimer?: number;
 }
 
 export interface ServerHatchetProjectile {
@@ -95,23 +97,34 @@ export class ServerActor {
   // Killer Unique Power & Trap states
   public trapsCarried = 2;
   public trapPlaceProgress = 0;
+  public trapperHasteTimer = 0;
   public trappedInId: string | null = null;
   public isCloaked = false;
   public cloakChannelProgress = 0;
   public cloakChannelTarget: 'cloak' | 'uncloak' | null = null;
   public uncloakBoostTimer = 0;
+  public wraithStillTimer = 0;
+  public wraithRequireBellRelease = false;
   public hatchets = 5;
   public hatchetMax = 5;
   public hatchetWindup = 0;
   public hatchetWinding = false;
   public hatchetCooldown = 0;
   public hatchetWindupChimed = false;
+  public hatchetRequireRelease = false;
   public chainsawCharge = 0;
   public chainsawSprinting = false;
   public chainsawYaw = 0;
+  public chainsawSprintElapsed = 0;
   public overdriveCharge = 0;
   public overdriveTimer = 0;
+  public chainsawOverdriveGraceTimer = 0;
   public chainsawBumpTimer = 0;
+  public chainsawBumpDuration = 2.5;
+  // Unified DBD Post-Power / Cancel / Recovery Cooldown Lock
+  public powerCooldownTimer = 0;
+  public powerCooldownDuration = 0.5;
+  public powerCooldownKind: PowerCooldownKind = 'none';
   // The Pale Matron (Nurse): Blink & Chain Blink + Post-Blink Fatigue states
   public blinkCharges = 2;
   public blinkMaxCharges = 2;
@@ -119,6 +132,7 @@ export class ServerActor {
   public blinkCharge = 0;
   public blinkCharging = false;
   public blinkChargeHoldTime = 0;
+  public nurseFullHoldTimer = 0;
   public blinkTraveling = false;
   public blinkTravelTimer = 0;
   public blinkTravelDuration = 0.22;
@@ -248,13 +262,36 @@ export class ServerActor {
     return this.health !== 'sacrificed' && this.health !== 'escaped';
   }
 
+  startPowerCooldown(kind: PowerCooldownKind, duration: number): void {
+    this.powerCooldownKind = kind;
+    this.powerCooldownTimer = Math.max(0, duration);
+    this.powerCooldownDuration = Math.max(0.1, duration);
+  }
+
   isBusy(): boolean {
     return (
       this.stunTimer > 0 ||
       this.actionLockTimer > 0 ||
       this.vaultMotion !== null ||
       this.blinkTraveling ||
-      this.blinkFatigueTimer > 0
+      this.blinkFatigueTimer > 0 ||
+      this.chainsawBumpTimer > 0
+    );
+  }
+
+  isPowerLockedForInteract(): boolean {
+    if (this.role !== 'killer') return false;
+    return (
+      this.trapPlaceProgress > 0.01 ||
+      this.cloakChannelTarget !== null ||
+      this.hatchetWinding ||
+      this.chainsawSprinting ||
+      this.chainsawCharge > 0.05 ||
+      this.blinkCharging ||
+      this.blinkTraveling ||
+      this.blinkChainTimer > 0 ||
+      this.blinkFatigueTimer > 0 ||
+      (this.powerCooldownTimer > 0 && powerCooldownBlocksInteract(this.powerCooldownKind))
     );
   }
 
@@ -319,6 +356,7 @@ export class ServerActor {
       activityLabel: this.activityLabel,
       trapsCarried: this.trapsCarried,
       trapPlaceProgress: Math.round(this.trapPlaceProgress * 100) / 100,
+      trapperHasteTimer: Math.round(this.trapperHasteTimer * 100) / 100,
       isCloaked: this.isCloaked,
       cloakChannelProgress: Math.round(this.cloakChannelProgress * 100) / 100,
       cloakChannelTarget: this.cloakChannelTarget,
@@ -332,6 +370,10 @@ export class ServerActor {
       overdriveCharge: Math.round(this.overdriveCharge * 100) / 100,
       overdriveTimer: Math.round(this.overdriveTimer * 10) / 10,
       chainsawBumpTimer: Math.round(this.chainsawBumpTimer * 100) / 100,
+      chainsawBumpDuration: Math.round(this.chainsawBumpDuration * 100) / 100,
+      powerCooldownTimer: Math.round(this.powerCooldownTimer * 100) / 100,
+      powerCooldownDuration: Math.round(this.powerCooldownDuration * 100) / 100,
+      powerCooldownKind: this.powerCooldownKind,
       blinkCharges: this.blinkCharges,
       blinkMaxCharges: this.blinkMaxCharges,
       blinkCharge: Math.round(this.blinkCharge * 100) / 100,
@@ -339,6 +381,7 @@ export class ServerActor {
       blinkTraveling: this.blinkTraveling,
       blinkChainTimer: Math.round(this.blinkChainTimer * 100) / 100,
       blinkFatigueTimer: Math.round(this.blinkFatigueTimer * 100) / 100,
+      blinkFatigueDuration: Math.round(this.blinkFatigueDuration * 100) / 100,
       blinkUsedCount: this.blinkUsedCount,
     };
   }
