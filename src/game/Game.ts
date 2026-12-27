@@ -524,6 +524,7 @@ export class Game {
     if (this.isLoading) return;
     this.isLoading = true;
     this.audio.init();
+    this.audio.setSoundtrackMood('silent');
     this.input.resetCrouch();
     this.input.setActive(false);
 
@@ -599,7 +600,7 @@ export class Game {
     }
 
     this.audio.setWorldAmbienceActive(true);
-    this.audio.setSoundtrackMood('trial_quiet');
+    this.audio.setSoundtrackMood('silent');
     this.input.setActive(true);
     this.input.requestPointerLock();
     this.hud.setPointerLocked(this.input.isPointerLocked(), true);
@@ -624,6 +625,7 @@ export class Game {
     this.bloodwebUI.close();
     this.input.setModalBlocked(false);
     this.audio.init();
+    this.audio.setSoundtrackMood('silent');
     this.input.resetCrouch();
     this.input.setActive(false);
 
@@ -690,7 +692,7 @@ export class Game {
     }
 
     this.audio.setWorldAmbienceActive(true);
-    this.audio.setSoundtrackMood('trial_quiet');
+    this.audio.setSoundtrackMood('silent');
     this.input.setActive(true);
     this.input.requestPointerLock();
     this.hud.setPointerLocked(this.input.isPointerLocked(), true);
@@ -733,7 +735,7 @@ export class Game {
     this.hud.configureControlsLegend('sandbox', role);
     this.uiMode = 'playing';
     this.audio.setWorldAmbienceActive(true);
-    this.audio.setSoundtrackMood('trial_quiet');
+    this.audio.setSoundtrackMood('silent');
     this.input.setActive(true);
     this.hud.setMode('playing', true);
     this.input.requestPointerLock();
@@ -747,7 +749,7 @@ export class Game {
     if (this.activeMode === 'online_trial' && !this.onlineTrialManager) return;
     this.uiMode = 'playing';
     this.audio.setWorldAmbienceActive(true);
-    this.audio.setSoundtrackMood('trial_quiet');
+    this.audio.setSoundtrackMood('silent');
     this.input.setActive(true);
     this.hud.setMode('playing', true);
     this.input.requestPointerLock();
@@ -794,13 +796,13 @@ export class Game {
 
   private pauseToMenu(): void {
     this.audio.silenceContinuousLoops();
-    this.audio.setSoundtrackMood('lobby');
     this.uiMode = 'menu';
     this.input.setActive(false);
     const canResume =
       this.activeMode === 'sandbox' ||
       (this.trialManager !== null && !this.summaryShown) ||
       (this.onlineTrialManager !== null && !this.summaryShown);
+    this.audio.setSoundtrackMood(canResume ? 'silent' : 'lobby');
     const canRestart = this.activeMode !== 'online_trial';
     this.hud.setMode('menu', canResume, canRestart);
   }
@@ -918,7 +920,7 @@ export class Game {
 
     if (this.returnModeAfterStudio === 'playing') {
       this.uiMode = 'playing';
-      this.audio.setSoundtrackMood('trial_quiet');
+      this.audio.setSoundtrackMood('silent');
       this.input.setActive(true);
       this.hud.setMode('playing', true);
       this.input.requestPointerLock();

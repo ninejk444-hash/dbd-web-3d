@@ -234,7 +234,12 @@ export class HorrorSoundtrack {
       this.barIndex = 0;
       this.stepInBar = 0;
       this.stepTimer = 0.35;
-    } else if (prev === 'summary_win' || prev === 'summary_loss') {
+    } else if (
+      prev === 'summary_win' ||
+      prev === 'summary_loss' ||
+      prev === 'silent' ||
+      prev === 'trial_quiet'
+    ) {
       this.barIndex = 0;
       this.stepInBar = 0;
       this.stepTimer = 0.55;
@@ -259,39 +264,36 @@ export class HorrorSoundtrack {
       case 'summary_win':
         return 0.62;
       case 'trial_quiet':
-        // Subtle haunting fog underscore that completely yields to Terror/Chase
-        return 0.25 * (1 - this.duckLevel);
       case 'silent':
       default:
-        return 0.0001;
+        // Authentic Dead by Daylight: NO background soundtrack music during active trials!
+        return 0;
     }
   }
 
   private applyMoodGainImmediate(): void {
     const now = this.ctx.currentTime;
-    const target = Math.max(0.0001, this.computeTargetVolume());
-    this.busGain.gain.setTargetAtTime(target, now, 0.8);
+    const target = this.computeTargetVolume();
+    this.busGain.gain.setTargetAtTime(target, now, target === 0 ? 0.2 : 0.8);
   }
 
   private updateTargetGain(): void {
     if (this.disposed) return;
     const now = this.ctx.currentTime;
-    const target = Math.max(0.0001, this.computeTargetVolume());
-    // Fast duck when Terror hits; slow haunting swell when silence returns
-    const timeConst = this.duckLevel > 0.4 && this.mood === 'trial_quiet' ? 0.22 : 0.9;
+    const target = this.computeTargetVolume();
+    // Crisp fade-out into eerie silence when entering a Trial; slow haunting swell in Lobby/Summary
+    const timeConst = target === 0 ? 0.25 : 0.9;
     this.busGain.gain.setTargetAtTime(target, now, timeConst);
 
-    // Darken filter slightly during gameplay & defeat summary
+    // Darken filter slightly during defeat summary
     const targetCutoff =
-      this.mood === 'trial_quiet' ? 1650 : this.mood === 'summary_loss' ? 1950 : this.mood === 'summary_win' ? 3200 : 2750;
+      this.mood === 'summary_loss' ? 1950 : this.mood === 'summary_win' ? 3200 : 2750;
     this.toneFilter.frequency.setTargetAtTime(targetCutoff, now, 0.6);
   }
 
   update(dt: number): void {
-    if (this.disposed || this.mood === 'silent') return;
+    if (this.disposed || this.mood === 'silent' || this.mood === 'trial_quiet') return;
     if (this.ctx.state !== 'running') return;
-    // Skip scheduling notes when completely ducked under heavy chase music
-    if (this.mood === 'trial_quiet' && this.duckLevel > 0.92) return;
 
     this.stepTimer -= dt;
     if (this.stepTimer > 0) return;
@@ -299,15 +301,13 @@ export class HorrorSoundtrack {
     const bars = this.mood === 'summary_win' ? DAWN_WIN_BARS : SCORE_BARS;
     const bar = bars[this.barIndex % bars.length];
 
-    // Mournful slow 6/8 waltz-dirge pulse (~0.76s per eighth-beat in lobby, slower in grief/fog)
+    // Mournful slow 6/8 waltz-dirge pulse (~0.78s per eighth-beat in lobby, slower in grief)
     const baseBeatSec =
       this.mood === 'summary_loss'
         ? 0.92
-        : this.mood === 'trial_quiet'
-          ? 0.88
-          : this.mood === 'summary_win'
-            ? 0.74
-            : 0.78;
+        : this.mood === 'summary_win'
+          ? 0.74
+          : 0.78;
     // Subtle human rubato breathing
     this.stepTimer = baseBeatSec * (0.96 + Math.random() * 0.09);
 
@@ -319,30 +319,22 @@ export class HorrorSoundtrack {
       this.playDarkCelloPad(bar.bass, bar.pad, now, barDur * 1.15);
     }
 
-    // Play sparse weeping felt-piano melody (in trial_quiet, play even more sparsely so fog stays eerie)
+    // Play sparse weeping felt-piano melody
     const noteFreq = bar.melody[this.stepInBar];
     if (noteFreq > 0) {
-      const skipInFog = this.mood === 'trial_quiet' && this.stepInBar >= 3 && Math.random() < 0.45;
-      if (!skipInFog) {
-        const vel =
-          this.stepInBar === 0
-            ? 0.21
-            : this.stepInBar === 3
-              ? 0.16
-              : 0.125;
-        const dropOctave = this.mood === 'summary_loss' ? 0.5 : 1;
-        this.playFeltPianoNote(noteFreq * dropOctave, now, vel, baseBeatSec * 3.8);
-      }
+      const vel =
+        this.stepInBar === 0
+          ? 0.21
+          : this.stepInBar === 3
+            ? 0.16
+            : 0.125;
+      const dropOctave = this.mood === 'summary_loss' ? 0.5 : 1;
+      this.playFeltPianoNote(noteFreq * dropOctave, now, vel, baseBeatSec * 3.8);
     }
 
-    // Ghostly cracked music-box / bowed-glass echo on alternate cycles for eerie chills
-    if (
-      bar.bell > 0 &&
-      this.stepInBar === bar.bellStep &&
-      (this.mood !== 'trial_quiet' || this.barCycleCount % 2 === 0)
-    ) {
-      const bellGain = this.mood === 'trial_quiet' ? 0.042 : 0.058;
-      this.playHauntedBell(bar.bell, now + 0.06, bellGain, baseBeatSec * 4.4);
+    // Ghostly cracked music-box / bowed-glass echo for eerie chills
+    if (bar.bell > 0 && this.stepInBar === bar.bellStep) {
+      this.playHauntedBell(bar.bell, now + 0.06, 0.058, baseBeatSec * 4.4);
     }
 
     // Occasional faint eerie reverse-sigh / bowed dissonance on Bar 4 & Bar 8 in Lobby & Fog
