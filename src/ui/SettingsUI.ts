@@ -10,6 +10,7 @@ import {
   type ShadowQuality,
   type TouchControlsMode,
 } from '../core/SettingsManager';
+import { isMobileLayoutViewport, isNativeMobileApp } from '../core/MobilePlatform';
 
 export type SettingsTab = 'controls' | 'audio' | 'graphics' | 'keybindings';
 
@@ -119,62 +120,12 @@ export class SettingsUI {
 
   private render(): void {
     const s = this.manager.get();
+    const isMobile = isMobileLayoutViewport(s.touchControlsMode);
+    if (isMobile && this.activeTab === 'keybindings') {
+      this.activeTab = 'controls';
+    }
 
-    const controlsTabHtml = `
-      <div class="set-panel">
-        <div class="set-row">
-          <div class="set-info">
-            <div class="set-label">ความไวเมาส์ (Mouse Sensitivity)</div>
-            <div class="set-desc">ปรับความเร็วการหมุนกล้องทั้งมุมมอง TPS (Survivor) และ FPS (Killer)</div>
-          </div>
-          <div class="set-control range-wrap">
-            <input id="set-sens" type="range" min="0.25" max="2.5" step="0.05" value="${s.mouseSensitivity.toFixed(2)}" />
-            <span id="set-sens-val" class="set-val-badge">${s.mouseSensitivity.toFixed(2)}x</span>
-          </div>
-        </div>
-
-        <div class="set-row">
-          <div class="set-info">
-            <div class="set-label">มุมมองกล้อง FOV (Field of View)</div>
-            <div class="set-desc">มุมกว้างช่วยให้เห็น Killer รอบจุด Loop ง่ายขึ้น (ต้นฉบับ ~70°–87°)</div>
-          </div>
-          <div class="set-control range-wrap">
-            <input id="set-fov" type="range" min="60" max="95" step="1" value="${s.fov}" />
-            <span id="set-fov-val" class="set-val-badge">${s.fov}°</span>
-          </div>
-        </div>
-
-        <div class="set-row">
-          <div class="set-info">
-            <div class="set-label">กลับแกน Y เมาส์ (Invert Y-Axis)</div>
-            <div class="set-desc">สลับทิศทางการเงยหน้า / ก้มหน้าเมื่อเลื่อนเมาส์ขึ้นลง</div>
-          </div>
-          <div class="set-control">
-            <button id="set-invert-y" class="set-toggle-btn ${s.invertY ? 'on' : ''}">${s.invertY ? 'เปิด (Inverted)' : 'ปิด (ปกติ)'}</button>
-          </div>
-        </div>
-
-        <div class="set-row">
-          <div class="set-info">
-            <div class="set-label">รูปแบบปุ่มย่อตัว (Crouch Mode)</div>
-            <div class="set-desc">สลับเปิด/ปิด (Toggle) หรือกดค้างไว้เพื่อย่อตัว (Hold)</div>
-          </div>
-          <div class="set-control pill-toggle-group">
-            <button class="toggle-pill ${s.crouchMode === 'toggle' ? 'active' : ''}" data-crouch="toggle">สลับ (Toggle)</button>
-            <button class="toggle-pill ${s.crouchMode === 'hold' ? 'active' : ''}" data-crouch="hold">กดค้าง (Hold)</button>
-          </div>
-        </div>
-
-        <div class="set-row">
-          <div class="set-info">
-            <div class="set-label">แสดงตัวนับเฟรมเรตและพิกัด (Show FPS)</div>
-            <div class="set-desc">แสดงค่า FPS และตำแหน่ง X/Z มุมซ้ายบนขณะเล่น</div>
-          </div>
-          <div class="set-control">
-            <button id="set-show-fps" class="set-toggle-btn ${s.showFps ? 'on' : ''}">${s.showFps ? 'แสดง (ON)' : 'ซ่อน (OFF)'}</button>
-          </div>
-        </div>
-
+    const mobileTouchRowsHtml = `
         <div class="set-row">
           <div class="set-info">
             <div class="set-label">โหมดปุ่มสัมผัสมือถือ (Mobile Touch HUD)</div>
@@ -209,6 +160,28 @@ export class SettingsUI {
 
         <div class="set-row">
           <div class="set-info">
+            <div class="set-label">ขนาดปุ่มสัมผัสมือถือ (Button Scale)</div>
+            <div class="set-desc">ขยายหรือย่อขนาดจอยสติ๊กและปุ่มกดให้พอดีกับนิ้วมือและขนาดหน้าจอ</div>
+          </div>
+          <div class="set-control range-wrap">
+            <input id="set-touch-scale" type="range" min="80" max="125" step="5" value="${Math.round(s.touchButtonScale * 100)}" />
+            <span id="set-touch-scale-val" class="set-val-badge">${Math.round(s.touchButtonScale * 100)}%</span>
+          </div>
+        </div>
+
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">ความทึบปุ่มสัมผัส (HUD Opacity)</div>
+            <div class="set-desc">ปรับความโปร่งใสของปุ่มสัมผัสมือถือเพื่อเพิ่มทัศนวิสัยในฉากมืด</div>
+          </div>
+          <div class="set-control range-wrap">
+            <input id="set-touch-opacity" type="range" min="45" max="100" step="5" value="${Math.round(s.touchHudOpacity * 100)}" />
+            <span id="set-touch-opacity-val" class="set-val-badge">${Math.round(s.touchHudOpacity * 100)}%</span>
+          </div>
+        </div>
+
+        <div class="set-row">
+          <div class="set-info">
             <div class="set-label">การสั่นสะเทือนมือถือ (Haptic Feedback)</div>
             <div class="set-desc">สั่นตอบสนองเมื่อฟันโจมตี กด Skill Check หรือโต้ตอบบน Android</div>
           </div>
@@ -216,6 +189,71 @@ export class SettingsUI {
             <button id="set-haptics" class="set-toggle-btn ${s.hapticFeedback ? 'on' : ''}">${s.hapticFeedback ? 'เปิด (ON)' : 'ปิด (OFF)'}</button>
           </div>
         </div>
+    `;
+
+    const desktopMouseRowsHtml = isNativeMobileApp()
+      ? ''
+      : `
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">ความไวเมาส์ (Mouse Sensitivity)</div>
+            <div class="set-desc">ปรับความเร็วการหมุนกล้องทั้งมุมมอง TPS (Survivor) และ FPS (Killer)</div>
+          </div>
+          <div class="set-control range-wrap">
+            <input id="set-sens" type="range" min="0.25" max="2.5" step="0.05" value="${s.mouseSensitivity.toFixed(2)}" />
+            <span id="set-sens-val" class="set-val-badge">${s.mouseSensitivity.toFixed(2)}x</span>
+          </div>
+        </div>
+
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">รูปแบบปุ่มย่อตัว (Crouch Mode)</div>
+            <div class="set-desc">สลับเปิด/ปิด (Toggle) หรือกดค้างไว้เพื่อย่อตัว (Hold)</div>
+          </div>
+          <div class="set-control pill-toggle-group">
+            <button class="toggle-pill ${s.crouchMode === 'toggle' ? 'active' : ''}" data-crouch="toggle">สลับ (Toggle)</button>
+            <button class="toggle-pill ${s.crouchMode === 'hold' ? 'active' : ''}" data-crouch="hold">กดค้าง (Hold)</button>
+          </div>
+        </div>
+    `;
+
+    const controlsTabHtml = `
+      <div class="set-panel">
+        ${isMobile ? mobileTouchRowsHtml : ''}
+
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">มุมมองกล้อง FOV (Field of View)</div>
+            <div class="set-desc">มุมกว้างช่วยให้เห็น Killer รอบจุด Loop ง่ายขึ้น (ต้นฉบับ ~70°–87°)</div>
+          </div>
+          <div class="set-control range-wrap">
+            <input id="set-fov" type="range" min="60" max="95" step="1" value="${s.fov}" />
+            <span id="set-fov-val" class="set-val-badge">${s.fov}°</span>
+          </div>
+        </div>
+
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">กลับแกน Y กล้อง (Invert Y-Axis)</div>
+            <div class="set-desc">สลับทิศทางการเงยหน้า / ก้มหน้าเมื่อเลื่อนกล้องขึ้นลง</div>
+          </div>
+          <div class="set-control">
+            <button id="set-invert-y" class="set-toggle-btn ${s.invertY ? 'on' : ''}">${s.invertY ? 'เปิด (Inverted)' : 'ปิด (ปกติ)'}</button>
+          </div>
+        </div>
+
+        <div class="set-row">
+          <div class="set-info">
+            <div class="set-label">แสดงตัวนับเฟรมเรตและพิกัด (Show FPS)</div>
+            <div class="set-desc">แสดงค่า FPS และตำแหน่ง X/Z มุมซ้ายบนขณะเล่น</div>
+          </div>
+          <div class="set-control">
+            <button id="set-show-fps" class="set-toggle-btn ${s.showFps ? 'on' : ''}">${s.showFps ? 'แสดง (ON)' : 'ซ่อน (OFF)'}</button>
+          </div>
+        </div>
+
+        ${desktopMouseRowsHtml}
+        ${!isMobile ? mobileTouchRowsHtml : ''}
       </div>
     `;
 
@@ -451,16 +489,16 @@ export class SettingsUI {
       <div class="studio-header">
         <div>
           <div class="studio-kicker">SYSTEM SETTINGS // CONTROLS, AUDIO &amp; GRAPHICS</div>
-          <h2 class="studio-title">ตั้งค่าระบบเกม เสียง 3D กราฟิก และปุ่มคีย์บอร์ด</h2>
+          <h2 class="studio-title">${isMobile ? 'ตั้งค่าระบบสัมผัส เสียง 3D และกราฟิก' : 'ตั้งค่าระบบเกม เสียง 3D กราฟิก และปุ่มคีย์บอร์ด'}</h2>
         </div>
         <button id="set-close-btn" class="studio-icon-btn" title="ปิด [Esc]">✕</button>
       </div>
 
       <div class="lo-tabs-bar set-tabs-bar">
-        <button class="studio-tab ${this.activeTab === 'controls' ? 'active' : ''}" data-tab="controls">เมาส์ &amp; กล้อง</button>
+        <button class="studio-tab ${this.activeTab === 'controls' ? 'active' : ''}" data-tab="controls">${isMobile ? 'สัมผัส &amp; กล้อง' : 'เมาส์ &amp; กล้อง'}</button>
         <button class="studio-tab ${this.activeTab === 'audio' ? 'active' : ''}" data-tab="audio">ระดับเสียง 3D</button>
         <button class="studio-tab ${this.activeTab === 'graphics' ? 'active' : ''}" data-tab="graphics">กราฟิก &amp; เงา</button>
-        <button class="studio-tab ${this.activeTab === 'keybindings' ? 'active' : ''}" data-tab="keybindings">ปุ่มคีย์บอร์ด</button>
+        ${isMobile ? '' : `<button class="studio-tab ${this.activeTab === 'keybindings' ? 'active' : ''}" data-tab="keybindings">ปุ่มคีย์บอร์ด</button>`}
       </div>
 
       <div class="set-scroll-body">${bodyHtml}</div>
@@ -539,6 +577,22 @@ export class SettingsUI {
       const val = Number(touchSensInput.value);
       if (touchSensVal) touchSensVal.textContent = `${val.toFixed(2)}x`;
       this.manager.update({ touchSensitivity: val });
+    });
+
+    const touchScaleInput = this.cardEl.querySelector<HTMLInputElement>('#set-touch-scale');
+    const touchScaleVal = this.cardEl.querySelector('#set-touch-scale-val');
+    touchScaleInput?.addEventListener('input', () => {
+      const pct = Number(touchScaleInput.value);
+      if (touchScaleVal) touchScaleVal.textContent = `${pct}%`;
+      this.manager.update({ touchButtonScale: pct / 100 });
+    });
+
+    const touchOpacityInput = this.cardEl.querySelector<HTMLInputElement>('#set-touch-opacity');
+    const touchOpacityVal = this.cardEl.querySelector('#set-touch-opacity-val');
+    touchOpacityInput?.addEventListener('input', () => {
+      const pct = Number(touchOpacityInput.value);
+      if (touchOpacityVal) touchOpacityVal.textContent = `${pct}%`;
+      this.manager.update({ touchHudOpacity: pct / 100 });
     });
 
     this.cardEl.querySelector('#set-haptics')?.addEventListener('click', () => {

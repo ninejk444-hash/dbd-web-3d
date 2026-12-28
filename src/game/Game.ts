@@ -8,6 +8,7 @@ import {
   requestMobileLandscapeFullscreen,
   setHapticsEnabled,
   shouldShowTouchHud,
+  syncMobileUiBodyClass,
 } from '../core/MobilePlatform';
 import { type GameSettings, type MaxFpsLimit, SettingsManager } from '../core/SettingsManager';
 import type { PalletEntity, WorldInteractable } from '../core/Types';
@@ -60,6 +61,9 @@ export class Game {
   private hud: SandboxHUD;
   private mobileHud: MobileTouchHUD;
   private unsubscribeNativeBack!: () => void;
+  private handleViewportResize = (): void => {
+    syncMobileUiBodyClass(this.settingsManager?.get().touchControlsMode ?? 'auto');
+  };
   private studioUI: ModelStudioUI;
   private loadoutUI: LoadoutUI;
   private bloodwebUI: BloodwebUI;
@@ -104,6 +108,8 @@ export class Game {
     this.input = new InputManager(this.renderEngine.renderer.domElement, this.eventBus);
     this.mobileHud = new MobileTouchHUD(uiRoot, this.input);
     this.unsubscribeNativeBack = registerNativeBackHandler(() => this.handleNativeBackButton());
+    window.addEventListener('resize', this.handleViewportResize);
+    window.addEventListener('orientationchange', this.handleViewportResize);
 
     // Sandbox & Model Studio character controller (also holds loaded .glb/.fbx templates!)
     this.sandboxPlayer = new PlayerController(
@@ -383,7 +389,9 @@ export class Game {
     });
     this.input.applySettings(s);
     setHapticsEnabled(s.hapticFeedback);
+    syncMobileUiBodyClass(s.touchControlsMode);
     this.mobileHud.setEnabled(shouldShowTouchHud(s.touchControlsMode));
+    this.mobileHud.applyVisualSettings(s.touchButtonScale, s.touchHudOpacity);
     this.audio.applyMixerSettings({
       masterVolume: s.masterVolume,
       sfxVolume: s.sfxVolume,
@@ -1254,6 +1262,8 @@ export class Game {
   dispose(): void {
     cancelAnimationFrame(this.rafId);
     this.unsubscribeNativeBack();
+    window.removeEventListener('resize', this.handleViewportResize);
+    window.removeEventListener('orientationchange', this.handleViewportResize);
     this.mobileHud.dispose();
     window.removeEventListener('pointerdown', this.handleFirstAudioUnlock);
     window.removeEventListener('keydown', this.handleFirstAudioUnlock);

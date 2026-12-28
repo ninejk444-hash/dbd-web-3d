@@ -4,6 +4,23 @@ import { triggerHaptic } from '../core/MobilePlatform';
 import type { TrialHudSnapshot } from '../game/TrialManager';
 import { ITEM_BY_ID, type SurvivorItemId } from '../items/ItemsData';
 
+const M_ICONS = {
+  aura: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.8"/></svg>`,
+  swap: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>`,
+  crouch: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="6" r="2.2"/><path d="M12 10l-3 3.5 3.5 2.5-1.5 4M12 10l3.5 1.8L18 15M8.5 16.5L5.5 20"/></svg>`,
+  lookBack: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>`,
+  slash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 4L9 14"/><path d="M14 4h5v5"/><path d="M5 19l4-4"/><path d="M7 13l4 4"/><path d="M4 11c2.5-3.5 6.5-6 11-7" opacity="0.55"/></svg>`,
+  vault: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18h16"/><path d="M12 14V5"/><path d="M7 9l5-4 5 4"/></svg>`,
+  locker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1.5"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="7" y1="7" x2="9.5" y2="7"/><line x1="14.5" y1="7" x2="17" y2="7"/><circle cx="10" cy="13" r="0.8" fill="currentColor"/><circle cx="14" cy="13" r="0.8" fill="currentColor"/></svg>`,
+  gear: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg>`,
+  heal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  hook: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11a4 4 0 1 1-4-4"/><path d="M8 10l1.5 1.8"/></svg>`,
+  gate: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M9 4v16M15 4v16M4 12h16"/></svg>`,
+  hand: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a1.5 1.5 0 0 0-3 0v4M15 10V5a1.5 1.5 0 0 0-3 0v5M12 10V6a1.5 1.5 0 0 0-3 0v7l-1.8-1.8a1.5 1.5 0 0 0-2.1 2.1l4.4 5.2A4 4 0 0 0 12.6 20H15a4 4 0 0 0 4-4v-5a1.5 1.5 0 0 0-1-1.4z"/></svg>`,
+  bolt: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>`,
+};
+
 export interface MobileHudTrialContext {
   role: GameRole;
   isSandbox: boolean;
@@ -55,7 +72,11 @@ export class MobileTouchHUD {
   private powerBadgeEl!: HTMLElement;
   private powerRingEl!: SVGCircleElement;
   private secondaryBtn!: HTMLButtonElement;
+  private secondaryIconEl!: HTMLElement;
   private secondaryLabelEl!: HTMLElement;
+  private lastInteractIconKey = '';
+  private lastSecondaryIconKey = '';
+  private stickSprintingNow = false;
   private abilityBtn!: HTMLButtonElement;
   private skillCheckBtn!: HTMLButtonElement;
   private pauseBtn!: HTMLButtonElement;
@@ -91,6 +112,15 @@ export class MobileTouchHUD {
   private interactLocked = false;
   private canLockCurrentInteract = false;
   private lookBackActive = false;
+  private onParentSkillCheckTap = (e: PointerEvent): void => {
+    if (!this.enabled || !this.playing) return;
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest('#hud-skillcheck')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.input.triggerVirtualSpaceTap();
+    triggerHaptic('medium');
+  };
 
   constructor(parent: HTMLElement, input: InputManager) {
     this.input = input;
@@ -108,6 +138,7 @@ export class MobileTouchHUD {
     this.root.innerHTML = `
       <div id="m-stick-zone" class="m-stick-zone" aria-label="Movement Joystick">
         <div id="m-stick-base" class="m-stick-base">
+          <div class="m-stick-arrows" aria-hidden="true"><span>▲</span><span>►</span><span>▼</span><span>◄</span></div>
           <div class="m-stick-sprint-arc"></div>
           <div id="m-stick-lock-badge" class="m-stick-lock-badge">⚡ ล็อกวิ่ง</div>
           <div id="m-stick-knob" class="m-stick-knob"></div>
@@ -117,29 +148,29 @@ export class MobileTouchHUD {
       <div id="m-look-zone" class="m-look-zone" aria-label="Camera Look Pad"></div>
 
       <div class="m-top-utility">
-        <button id="m-btn-aura" class="m-util-btn hidden" title="Aura">👁</button>
-        <button id="m-btn-switch" class="m-util-btn hidden" title="สลับฝั่ง/กล้อง">⇄</button>
-        <button id="m-btn-pause" class="m-util-btn" title="พักเกม">❚❚</button>
+        <button id="m-btn-aura" class="m-util-btn hidden" title="Aura">${M_ICONS.aura}</button>
+        <button id="m-btn-switch" class="m-util-btn hidden" title="สลับฝั่ง/กล้อง">${M_ICONS.swap}</button>
+        <button id="m-btn-pause" class="m-util-btn" title="พักเกม">${M_ICONS.pause}</button>
       </div>
 
       <div class="m-left-cluster">
         <button id="m-btn-crouch" class="m-side-pill" type="button">
-          <span class="m-btn-ic">⬇</span>
+          <span class="m-btn-ic">${M_ICONS.crouch}</span>
           <span class="m-btn-tx">ย่อตัว</span>
         </button>
         <button id="m-btn-lookback" class="m-side-pill" type="button">
-          <span class="m-btn-ic">↺</span>
+          <span class="m-btn-ic">${M_ICONS.lookBack}</span>
           <span class="m-btn-tx">มองหลัง</span>
         </button>
       </div>
 
       <div class="m-right-cluster">
         <button id="m-btn-ability" class="m-diamond-btn hidden" type="button">
-          <span class="m-diamond-inner">⚡</span>
+          <span class="m-diamond-inner">${M_ICONS.bolt}</span>
         </button>
 
         <button id="m-btn-secondary" class="m-action-btn secondary" type="button">
-          <span class="m-btn-ic">⤒</span>
+          <span id="m-sec-icon" class="m-btn-ic">${M_ICONS.vault}</span>
           <span id="m-sec-label" class="m-btn-tx">ข้าม/ไม้</span>
         </button>
 
@@ -161,12 +192,12 @@ export class MobileTouchHUD {
               stroke-dasharray="${ringCircumference.toFixed(1)}"
               stroke-dashoffset="${ringCircumference.toFixed(1)}" />
           </svg>
-          <span id="m-interact-icon" class="m-btn-ic">⚙</span>
+          <span id="m-interact-icon" class="m-btn-ic">${M_ICONS.hand}</span>
           <span id="m-interact-label" class="m-btn-tx">โต้ตอบ</span>
         </button>
 
         <button id="m-btn-attack" class="m-action-btn attack hidden" type="button">
-          <span class="m-btn-ic">🗡</span>
+          <span class="m-btn-ic">${M_ICONS.slash}</span>
           <span class="m-btn-tx">ฟัน / พุ่ง</span>
         </button>
       </div>
@@ -204,6 +235,7 @@ export class MobileTouchHUD {
     this.powerBadgeEl = this.root.querySelector('#m-power-badge')!;
     this.powerRingEl = this.root.querySelector('#m-power-ring')!;
     this.secondaryBtn = this.root.querySelector('#m-btn-secondary')!;
+    this.secondaryIconEl = this.root.querySelector('#m-sec-icon')!;
     this.secondaryLabelEl = this.root.querySelector('#m-sec-label')!;
     this.abilityBtn = this.root.querySelector('#m-btn-ability')!;
     this.skillCheckBtn = this.root.querySelector('#m-btn-skillcheck')!;
@@ -257,6 +289,7 @@ export class MobileTouchHUD {
       // Swipe far up & release into auto-run lock zone -> lock hands-free sprint!
       if (dy < -78 && Math.abs(dx) < 42) {
         this.autoRunLocked = true;
+        this.stickSprintingNow = true;
         this.stickLockBadgeEl.classList.add('locked');
         this.stickKnobEl.style.transform = `translate(0px, -${this.stickMaxRadius}px)`;
         this.input.setVirtualStick(1, 0, true);
@@ -264,6 +297,7 @@ export class MobileTouchHUD {
         return;
       }
 
+      this.stickSprintingNow = false;
       this.stickKnobEl.style.transform = 'translate(0px, 0px)';
       this.input.setVirtualStick(0, 0, false);
     };
@@ -462,13 +496,14 @@ export class MobileTouchHUD {
       triggerHaptic('medium');
     });
 
-    // 10. Giant Skill Check Tap Target
+    // 10. Giant Skill Check Tap Target (plus direct tap anywhere on the Skill Check wheel!)
     this.skillCheckBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.input.triggerVirtualSpaceTap();
       triggerHaptic('medium');
     });
+    this.root.parentElement?.addEventListener('pointerdown', this.onParentSkillCheckTap);
 
     // 11. Top Utility Bar (Pause / Role Switch / Aura)
     this.pauseBtn.addEventListener('pointerdown', (e) => {
@@ -502,6 +537,7 @@ export class MobileTouchHUD {
 
     const normMag = clampedDist / this.stickMaxRadius;
     if (normMag < 0.14) {
+      this.stickSprintingNow = false;
       this.stickBaseEl.classList.remove('sprinting');
       this.input.setVirtualStick(0, 0, false);
       return;
@@ -510,6 +546,7 @@ export class MobileTouchHUD {
     const moveRight = Math.cos(ang) * Math.min(1, normMag * 1.12);
     const moveForward = -Math.sin(ang) * Math.min(1, normMag * 1.12);
     const sprinting = normMag >= 0.68;
+    this.stickSprintingNow = sprinting;
     this.stickBaseEl.classList.toggle('sprinting', sprinting);
     this.stickLockBadgeEl.classList.toggle('ready', rawDy < -78 && Math.abs(rawDx) < 42);
     if (sprinting) {
@@ -534,6 +571,13 @@ export class MobileTouchHUD {
       this.resetTransientTouches();
     }
     this.syncVisibility();
+  }
+
+  applyVisualSettings(buttonScale: number, hudOpacity: number): void {
+    const clampedScale = Math.max(0.8, Math.min(1.25, buttonScale));
+    const clampedOpacity = Math.max(0.45, Math.min(1, hudOpacity));
+    this.root.style.setProperty('--m-btn-scale', clampedScale.toFixed(2));
+    this.root.style.setProperty('--m-hud-opacity', clampedOpacity.toFixed(2));
   }
 
   setPlaying(playing: boolean): void {
@@ -693,39 +737,57 @@ export class MobileTouchHUD {
                                 ? 'ปลดกับดัก'
                                 : 'โต้ตอบ';
     this.interactLabelEl.textContent = this.interactLocked ? 'กำลังทำ...' : shortActionLabel;
-    this.interactIconEl.textContent = /ซ่อม|เตะ/.test(shortActionLabel)
-      ? '⚙'
+    const nextInteractIconKey = /ซ่อม|เตะ/.test(shortActionLabel)
+      ? 'gear'
       : /รักษา|ช่วย|ฟื้น/.test(shortActionLabel)
-        ? '✚'
+        ? 'heal'
         : /แขวน|อุ้ม/.test(shortActionLabel)
-          ? '🪝'
+          ? 'hook'
           : /ประตู/.test(shortActionLabel)
-            ? '🚪'
-            : '✋';
+            ? 'gate'
+            : 'hand';
+    if (nextInteractIconKey !== this.lastInteractIconKey) {
+      this.lastInteractIconKey = nextInteractIconKey;
+      this.interactIconEl.innerHTML = M_ICONS[nextInteractIconKey];
+    }
 
     const actPct = ctx.activeAction ? Math.max(0, Math.min(1, ctx.activeAction.progress)) : 0;
     this.interactRingEl.style.strokeDashoffset = (ringCircumference * (1 - actPct)).toFixed(1);
 
-    // 5. Secondary Button (Vault / Pallet / Locker / Hatch / Wiggle)
+    // 5. Secondary Button (Vault / Pallet / Locker / Hatch / Wiggle) + Fast-Rush indicator when sprinting!
     const secHighlight = /ข้าม|หน้าต่าง|แผ่นไม้|Pallet|ตู้|Locker|Hatch|ดิ้น/.test(prompt);
     this.secondaryBtn.classList.toggle('highlighted', secHighlight);
+    const rush = !isKiller && this.stickSprintingNow;
+    const isInLockerPrompt = /กำลังซ่อน.*ตู้|ออกจากตู้/.test(prompt);
+    const isNearLockerPrompt = !isInLockerPrompt && /ตู้|Locker/.test(prompt);
     this.secondaryLabelEl.textContent = /ดิ้น/.test(prompt)
       ? 'ดิ้นหนี!'
-      : /กำลังซ่อน.*ตู้|ออกจากตู้/.test(prompt)
-        ? 'ออกตู้'
+      : isInLockerPrompt
+        ? rush
+          ? 'พุ่งออก!'
+          : 'ออกตู้'
         : /แผ่นไม้|Pallet/.test(prompt)
           ? 'ทิ้งไม้'
           : /หน้าต่าง/.test(prompt)
-            ? 'ข้าม'
-            : /ตู้|Locker/.test(prompt)
+            ? rush
+              ? 'ข้ามเร็ว!'
+              : 'ข้าม'
+            : isNearLockerPrompt
               ? isKiller
                 ? 'ตรวจตู้'
-                : 'ซ่อนตู้'
+                : rush
+                  ? 'พุ่งซ่อน!'
+                  : 'ซ่อนตู้'
               : /Hatch/.test(prompt)
                 ? 'Hatch'
                 : isKiller
                   ? 'ข้าม/ตู้'
                   : 'ข้าม/ไม้';
+    const nextSecIconKey = isInLockerPrompt || isNearLockerPrompt ? 'locker' : 'vault';
+    if (nextSecIconKey !== this.lastSecondaryIconKey) {
+      this.lastSecondaryIconKey = nextSecIconKey;
+      this.secondaryIconEl.innerHTML = M_ICONS[nextSecIconKey];
+    }
 
     // 6. Power / Item Button
     if (isKiller) {
@@ -760,6 +822,7 @@ export class MobileTouchHUD {
 
   dispose(): void {
     this.resetTransientTouches();
+    this.root.parentElement?.removeEventListener('pointerdown', this.onParentSkillCheckTap);
     document.body.classList.remove('is-mobile-touch');
     this.root.remove();
   }

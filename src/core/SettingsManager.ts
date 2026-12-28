@@ -30,6 +30,8 @@ export interface GameSettings {
   mouseSensitivity: number; // 0.25..2.5 multiplier (1.0 = 0.0022 rad/px)
   touchSensitivity: number; // 0.4..2.5 multiplier for mobile camera swipe
   touchControlsMode: TouchControlsMode;
+  touchButtonScale: number; // 0.8..1.25 scale for mobile touch controls
+  touchHudOpacity: number; // 0.45..1.0 opacity for mobile touch controls
   hapticFeedback: boolean;
   invertY: boolean;
   fov: number; // 60..95 degrees
@@ -100,6 +102,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   mouseSensitivity: 1.0,
   touchSensitivity: 1.15,
   touchControlsMode: 'auto',
+  touchButtonScale: 1.0,
+  touchHudOpacity: 0.92,
   hapticFeedback: true,
   invertY: false,
   fov: 70,
@@ -193,6 +197,16 @@ export class SettingsManager {
         patch.touchSensitivity ?? this.settings.touchSensitivity,
         0.4,
         2.5,
+      ),
+      touchButtonScale: this.clamp(
+        patch.touchButtonScale ?? this.settings.touchButtonScale,
+        0.8,
+        1.25,
+      ),
+      touchHudOpacity: this.clamp(
+        patch.touchHudOpacity ?? this.settings.touchHudOpacity,
+        0.45,
+        1.0,
       ),
       fov: Math.round(this.clamp(patch.fov ?? this.settings.fov, 60, 95)),
       masterVolume: this.clamp(patch.masterVolume ?? this.settings.masterVolume, 0, 1),
@@ -308,6 +322,8 @@ export class SettingsManager {
           parsed.touchControlsMode === 'on' || parsed.touchControlsMode === 'off' || parsed.touchControlsMode === 'auto'
             ? parsed.touchControlsMode
             : DEFAULT_SETTINGS.touchControlsMode,
+        touchButtonScale: this.clamp(Number(parsed.touchButtonScale ?? DEFAULT_SETTINGS.touchButtonScale), 0.8, 1.25),
+        touchHudOpacity: this.clamp(Number(parsed.touchHudOpacity ?? DEFAULT_SETTINGS.touchHudOpacity), 0.45, 1.0),
         hapticFeedback: parsed.hapticFeedback !== undefined ? Boolean(parsed.hapticFeedback) : true,
         invertY: Boolean(parsed.invertY ?? DEFAULT_SETTINGS.invertY),
         fov: Math.round(this.clamp(Number(parsed.fov ?? DEFAULT_SETTINGS.fov), 60, 95)),

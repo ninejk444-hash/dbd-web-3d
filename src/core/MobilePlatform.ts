@@ -73,6 +73,28 @@ export function shouldShowTouchHud(mode: TouchControlsMode): boolean {
   return isTouchCapableDevice();
 }
 
+/**
+ * Determines whether the full Mobile-First AAA UI shell (landscape mobile lobby,
+ * edge-to-edge modal sheets, centered pause card) should be active.
+ */
+export function isMobileLayoutViewport(mode: TouchControlsMode = 'auto'): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isNativeMobileApp()) return true;
+  if (mode === 'on') return true;
+  const compactLandscape = window.innerHeight <= 540 && window.innerWidth <= 1080;
+  const compactPortrait = window.innerWidth <= 720;
+  return compactLandscape || compactPortrait || (isTouchCapableDevice() && window.innerWidth <= 1180);
+}
+
+export function syncMobileUiBodyClass(mode: TouchControlsMode = 'auto'): boolean {
+  const active = isMobileLayoutViewport(mode);
+  if (typeof document !== 'undefined') {
+    document.body.classList.toggle('is-mobile-ui', active);
+    document.body.classList.toggle('is-native-app', isNativeMobileApp());
+  }
+  return active;
+}
+
 let hapticsEnabled = true;
 
 export function setHapticsEnabled(enabled: boolean): void {

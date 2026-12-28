@@ -326,7 +326,16 @@ export class SandboxHUD {
             </button>
 
             <div class="dbd-play-drawer" id="dbd-play-drawer">
-              <div class="drawer-config">
+              <button id="btn-mobile-match-config" class="mobile-config-summary-btn" type="button">
+                <span class="mcs-dot"></span>
+                <span id="mobile-match-summary" class="mcs-text">ปานกลาง • 60 วิ • Ironjaw • โรงหลอมเหล็ก</span>
+                <span class="mcs-edit">ปรับแต่ง ▾</span>
+              </button>
+              <div class="drawer-config" id="dbd-drawer-config">
+                <div class="mobile-config-head">
+                  <span>⚙ ตั้งค่าการไล่ล่า 4v1 กับบอท</span>
+                  <button id="btn-close-mobile-config" class="mini-btn primary" type="button">✓ เสร็จสิ้น</button>
+                </div>
                 <div class="drawer-row">
                   <span class="drawer-lbl">ความยากบอท:</span>
                   <div class="pill-toggle-group" id="diff-group">
@@ -395,7 +404,7 @@ export class SandboxHUD {
           <button id="btn-open-bloodweb" class="dbd-menu-tile bloodweb-tile">
             <span class="tile-emblem">${DBD_MENU_ICONS.bloodweb}</span>
             <span class="tile-text">
-              <strong>ใยเถ้าอัคคี (Ashweb)</strong>
+              <strong>ใยเถ้าอัคคี<span class="pc-only-paren"> (Ashweb)</span></strong>
               <small id="lobby-bloodweb-summary">ใช้ Ash Points อัปเกรด Perk Tier I→III &amp; ปลดล็อกไอเทม</small>
             </span>
             <span class="tile-tag red">ASHWEB</span>
@@ -405,7 +414,7 @@ export class SandboxHUD {
           <button id="btn-open-loadout" class="dbd-menu-tile">
             <span class="tile-emblem">${DBD_MENU_ICONS.loadout}</span>
             <span class="tile-text">
-              <strong>ชุดอุปกรณ์ &amp; ฆาตกร (Loadout)</strong>
+              <strong>ชุดอุปกรณ์ &amp; ฆาตกร<span class="pc-only-paren"> (Loadout)</span></strong>
               <small id="lobby-loadout-summary">5 Killers • 5 Items • 11 Perks</small>
             </span>
           </button>
@@ -414,7 +423,7 @@ export class SandboxHUD {
           <button id="btn-open-tutorial" class="dbd-menu-tile">
             <span class="tile-emblem">${DBD_MENU_ICONS.tutorial}</span>
             <span class="tile-text">
-              <strong>โหมดฝึกสอน (Tutorial)</strong>
+              <strong>โหมดฝึกสอน<span class="pc-only-paren"> (Tutorial)</span></strong>
               <small id="lobby-tutorial-summary">เริ่มต้น • กลาง (Looping) • สูง (Killer) รับรางวัล AP</small>
             </span>
             <span class="tile-tag green">DRILLS</span>
@@ -424,7 +433,7 @@ export class SandboxHUD {
           <button id="btn-sandbox-survivor" class="dbd-menu-tile">
             <span class="tile-emblem">${DBD_MENU_ICONS.sandbox}</span>
             <span class="tile-text">
-              <strong>สำรวจแผนที่อิสระ (Sandbox)</strong>
+              <strong>สำรวจแผนที่อิสระ<span class="pc-only-paren"> (Sandbox)</span></strong>
               <small id="lobby-sandbox-sub">เดินสำรวจแผนที่ที่เลือก สลับ TPS/FPS และทดสอบ Pallet</small>
             </span>
             <span class="tile-tag blue">FREE</span>
@@ -434,7 +443,7 @@ export class SandboxHUD {
           <button id="btn-open-studio" class="dbd-menu-tile">
             <span class="tile-emblem">${DBD_MENU_ICONS.studio}</span>
             <span class="tile-text">
-              <strong>คลังโมเดล &amp; อนิเมชัน 3D</strong>
+              <strong>คลังโมเดล 3D<span class="pc-only-paren"> &amp; อนิเมชัน</span></strong>
               <small>นำเข้าและพรีวิวไฟล์คนจริง .GLB / .FBX (Mixamo) 360°</small>
             </span>
             <span class="tile-tag orange">STUDIO</span>
@@ -444,7 +453,7 @@ export class SandboxHUD {
           <button id="btn-open-manual" class="dbd-menu-tile">
             <span class="tile-emblem">${DBD_MENU_ICONS.archives}</span>
             <span class="tile-text">
-              <strong>คลังเอกสาร (The Archives)</strong>
+              <strong>คลังเอกสาร<span class="pc-only-paren"> (The Archives)</span></strong>
               <small>กติกา Dawn Collapse, Hatch, Anti-Camp และคู่มือ Killer</small>
             </span>
           </button>
@@ -751,12 +760,47 @@ export class SandboxHUD {
       playGroup.classList.toggle('open');
     });
 
+    // Mobile Lobby expandable Match Config sheet toggle
+    const drawerConfigEl = this.root.querySelector('#dbd-drawer-config');
+    const mobileConfigBtn = this.root.querySelector('#btn-mobile-match-config');
+    mobileConfigBtn?.addEventListener('click', () => {
+      const opened = drawerConfigEl?.classList.toggle('mobile-open') ?? false;
+      mobileConfigBtn.classList.toggle('open', opened);
+    });
+    this.root.querySelector('#btn-close-mobile-config')?.addEventListener('click', () => {
+      drawerConfigEl?.classList.remove('mobile-open');
+      mobileConfigBtn?.classList.remove('open');
+    });
+
+    const syncMobileMatchSummary = (): void => {
+      const el = this.root.querySelector('#mobile-match-summary');
+      if (!el) return;
+      const diffTxt =
+        this.selectedDifficulty === 'easy'
+          ? 'ง่าย'
+          : this.selectedDifficulty === 'hard'
+            ? 'ยาก'
+            : this.selectedDifficulty === 'auto'
+              ? 'ตาม MMR'
+              : 'ปานกลาง';
+      const killerTxt =
+        this.selectedKillerChoice === 'random'
+          ? 'สุ่มฆาตกร'
+          : KILLER_BY_ID[this.selectedKillerChoice].nameEn.replace('The ', '');
+      const mapTxt =
+        this.selectedMapChoice === 'random'
+          ? 'สุ่มแมพ'
+          : getMapLayout(this.selectedMapChoice).shortLabelTh;
+      el.textContent = `${diffTxt} • ${this.selectedGenSeconds}วิ • ${killerTxt} • ${mapTxt}`;
+    };
+
     // Difficulty toggles
     this.root.querySelectorAll<HTMLButtonElement>('#diff-group .toggle-pill').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedDifficulty = btn.dataset.diff as BotDifficulty | 'auto';
         this.root.querySelectorAll('#diff-group .toggle-pill').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
+        syncMobileMatchSummary();
       });
     });
 
@@ -766,6 +810,7 @@ export class SandboxHUD {
         this.selectedGenSeconds = (Number(btn.dataset.gentime) === 90 ? 90 : 60) as 60 | 90;
         this.root.querySelectorAll('#gen-time-group .toggle-pill').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
+        syncMobileMatchSummary();
       });
     });
 
@@ -780,6 +825,7 @@ export class SandboxHUD {
           callbacks.onSelectKillerId(pick);
         }
         this.syncKillerPickerUI();
+        syncMobileMatchSummary();
       });
     });
 
@@ -790,6 +836,7 @@ export class SandboxHUD {
         this.selectedMapChoice = pick;
         this.root.querySelectorAll('#map-pick-group .toggle-pill').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
+        syncMobileMatchSummary();
         const subEl = this.root.querySelector('#lobby-brand-sub');
         if (subEl) {
           if (pick === 'random') {
@@ -801,6 +848,7 @@ export class SandboxHUD {
         }
       });
     });
+    syncMobileMatchSummary();
 
     const resolveKillerId = (): KillerId =>
       this.selectedKillerChoice === 'random' ? pickRandomKillerId() : this.selectedKillerChoice;
